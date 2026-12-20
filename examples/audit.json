@@ -1,6 +1,6 @@
 {
   "tool": "telemetry-autopsy",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "input": "hostile_export.csv",
   "encoding": "utf-8",
   "delimiter": ";",
@@ -92,7 +92,8 @@
       "row": 1,
       "line": 3,
       "column": "vibration_mm_s",
-      "original": "0.10"
+      "original": "0.10",
+      "chain_hash": "3f6a4bb5292801c9065fb79365cc87fb3ee9b38162be8d56155cf25a480a26d0"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -101,7 +102,8 @@
       "row": 1,
       "line": 3,
       "column": "temp_degc",
-      "original": "72"
+      "original": "72",
+      "chain_hash": "c78f9d615ac6bf823592e41a45bd2d46dc87776ee871a21953a6ab9c5e969de1"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -110,7 +112,8 @@
       "row": 1,
       "line": 3,
       "column": "pressure_kpa",
-      "original": "14.7"
+      "original": "14.7",
+      "chain_hash": "f6d76572de4da517752c6a4642bd277266fc607c3b56a81796da30d2b9fe2a9f"
     },
     {
       "code": "TIMEZONE_APPLIED",
@@ -119,7 +122,8 @@
       "row": 2,
       "line": 4,
       "column": "timestamp",
-      "original": "2026-12-18 23:05:00"
+      "original": "2026-12-18 23:05:00",
+      "chain_hash": "b159eb20c44e155208c0a7c4f3935f5d1f3fff90eea3e9c25bad7c169c21b187"
     },
     {
       "code": "DECIMAL_COMMA",
@@ -128,7 +132,8 @@
       "row": 2,
       "line": 4,
       "column": "vibration_mm_s",
-      "original": "0,12"
+      "original": "0,12",
+      "chain_hash": "47764c67cf1a68774cf79362463b6a477109c5f2bcabb0cfa4ba1f4dedb48972"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -137,7 +142,8 @@
       "row": 2,
       "line": 4,
       "column": "vibration_mm_s",
-      "original": "0,12"
+      "original": "0,12",
+      "chain_hash": "40dd69ad534cb3d9d4f90ea51a7f728a4755f38bcc994a40c702b50ba2d0f925"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -146,7 +152,8 @@
       "row": 2,
       "line": 4,
       "column": "temp_degc",
-      "original": "73"
+      "original": "73",
+      "chain_hash": "aa47113ac15cf7108fdb40df03746348aab163940ec841e110adec3094b8e008"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -155,7 +162,8 @@
       "row": 2,
       "line": 4,
       "column": "pressure_kpa",
-      "original": "14.8"
+      "original": "14.8",
+      "chain_hash": "dc1ff036c8804a45d35a39c78d065d441f159c134e29a4bd11faaf0757533684"
     },
     {
       "code": "EPOCH_MS_CONVERTED",
@@ -164,7 +172,8 @@
       "row": 3,
       "line": 5,
       "column": "timestamp",
-      "original": "1797653400000"
+      "original": "1797653400000",
+      "chain_hash": "373c7293370b10ab54ad7161a1e3502a98920fa1250feefcbd89f523a6ba3db4"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -173,7 +182,8 @@
       "row": 3,
       "line": 5,
       "column": "vibration_mm_s",
-      "original": "0.11"
+      "original": "0.11",
+      "chain_hash": "bbf7f613c656fdbee2d338366deb35d4c942f5ca66c9cca1827a7a011afd5fdd"
     },
     {
       "code": "MISSING_VALUE",
@@ -182,7 +192,8 @@
       "row": 3,
       "line": 5,
       "column": "temp_degc",
-      "original": "NA"
+      "original": "NA",
+      "chain_hash": "13fc836895608fd8e5b8310f4aab6d3e0b1438b7a14b322cf59323bb1f10e1cb"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -191,7 +202,8 @@
       "row": 3,
       "line": 5,
       "column": "pressure_kpa",
-      "original": "14.6"
+      "original": "14.6",
+      "chain_hash": "666db25ad23bb666bf5098c1f4d233a24cc7cfa30b38d246e217803460dd03aa"
     },
     {
       "code": "AMBIGUOUS_DATE",
@@ -200,7 +212,8 @@
       "row": 4,
       "line": 7,
       "column": "timestamp",
-      "original": "03/04/2026 06:00"
+      "original": "03/04/2026 06:00",
+      "chain_hash": "d1ce786d5a3c89eae7f0555eb0f47b26938bf0a322b31d049053db225333b3fb"
     },
     {
       "code": "AMBIGUOUS_LOCAL_TIME",
@@ -209,7 +222,8 @@
       "row": 5,
       "line": 8,
       "column": "timestamp",
-      "original": "2026-11-01 01:30:00"
+      "original": "2026-11-01 01:30:00",
+      "chain_hash": "19a3ddde7840bf89b3febbad24adf5173318cfcfdd3a959e3dd1691aa92092aa"
     },
     {
       "code": "SAMPLE_GAP",
@@ -218,7 +232,8 @@
       "row": 6,
       "line": 9,
       "column": "timestamp",
-      "original": "2026-12-19T04:20:00Z"
+      "original": "2026-12-19T04:20:00Z",
+      "chain_hash": "19691d5d32823c8289b693a068253fcd93f5ece54701338842597182a1b9e04c"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -227,7 +242,8 @@
       "row": 6,
       "line": 9,
       "column": "vibration_mm_s",
-      "original": "0.13"
+      "original": "0.13",
+      "chain_hash": "6c5f3c9f3b3c89b564374f9ba1ecdb03b39ff9dbe703070a80106f1f79bca157"
     },
     {
       "code": "SENTINEL_VALUE",
@@ -236,7 +252,8 @@
       "row": 6,
       "line": 9,
       "column": "temp_degc",
-      "original": "9999"
+      "original": "9999",
+      "chain_hash": "68103744f9e9926e1fa93843ca758419ffe18e2e03fe14d02131a0ea385573a5"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -245,7 +262,8 @@
       "row": 6,
       "line": 9,
       "column": "pressure_kpa",
-      "original": "14.9"
+      "original": "14.9",
+      "chain_hash": "e0c0919af307d646d44890009ec0a1806ef63996a02c4a804baecaea9699ed04"
     },
     {
       "code": "DUPLICATE_TIMESTAMP",
@@ -254,7 +272,8 @@
       "row": 7,
       "line": 10,
       "column": "timestamp",
-      "original": "2026-12-19T04:20:00Z"
+      "original": "2026-12-19T04:20:00Z",
+      "chain_hash": "d7767dfc22d82463bd4f4f49c673f79305a2920f224e7e52588fc0549ec41886"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -263,7 +282,8 @@
       "row": 7,
       "line": 10,
       "column": "vibration_mm_s",
-      "original": "0.13"
+      "original": "0.13",
+      "chain_hash": "cb5bfeea86e9d910a815b0635b5422e50dee754bd49b4feb0320cc858173f50d"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -272,7 +292,8 @@
       "row": 7,
       "line": 10,
       "column": "temp_degc",
-      "original": "74"
+      "original": "74",
+      "chain_hash": "11089f3c0f9b1303e841b666f5b50c6a6a5f0021f82b804ea1b57c03f5acc66e"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -281,7 +302,8 @@
       "row": 7,
       "line": 10,
       "column": "pressure_kpa",
-      "original": "14.9"
+      "original": "14.9",
+      "chain_hash": "43d6a3c7208949672baaaa6f6a662ab0f760273e652176f75ab3142a05f13b2e"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -290,7 +312,8 @@
       "row": 8,
       "line": 11,
       "column": "vibration_mm_s",
-      "original": "0.14"
+      "original": "0.14",
+      "chain_hash": "a50d91755de415f75808e630dcfe41666d2ec0c5bbf48ae9044558e79f028501"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -299,7 +322,8 @@
       "row": 8,
       "line": 11,
       "column": "temp_degc",
-      "original": "75"
+      "original": "75",
+      "chain_hash": "3728fa6032d6f5b17c8744f1e98e5f7da28a06bf7ea338612deb301f13d2e7e5"
     },
     {
       "code": "DIMENSION_MISMATCH",
@@ -308,7 +332,8 @@
       "row": 8,
       "line": 11,
       "column": "pressure_kpa",
-      "original": "2.5 mm/s"
+      "original": "2.5 mm/s",
+      "chain_hash": "e48596525bdc296043d679bb0efc1211135d2312b967dd72185177ede90e4cc0"
     },
     {
       "code": "OUT_OF_ORDER_TIMESTAMP",
@@ -317,7 +342,8 @@
       "row": 9,
       "line": 12,
       "column": "timestamp",
-      "original": "2026-12-19T04:15:00Z"
+      "original": "2026-12-19T04:15:00Z",
+      "chain_hash": "e705a4e1fa618e46e149b080ec2ec382655b61bdbf752a9675d49fb6931a0d02"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -326,7 +352,8 @@
       "row": 9,
       "line": 12,
       "column": "vibration_mm_s",
-      "original": "0.12"
+      "original": "0.12",
+      "chain_hash": "397a886689fb3cd3177a2e4995173a69c63d5598cdc80c83d1258dcbffba1bca"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -335,7 +362,8 @@
       "row": 9,
       "line": 12,
       "column": "temp_degc",
-      "original": "74"
+      "original": "74",
+      "chain_hash": "b30680a09d9bb3747c507a2becfe28ef744794a0a1ff83d5c5000ef3b23381ba"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -344,7 +372,8 @@
       "row": 9,
       "line": 12,
       "column": "pressure_kpa",
-      "original": "14.7"
+      "original": "14.7",
+      "chain_hash": "2b0d0ff16a790b5ec4d6b1b97167e0944f49481cb440be13912255241ca204b8"
     },
     {
       "code": "SAMPLE_GAP",
@@ -353,7 +382,8 @@
       "row": 10,
       "line": 13,
       "column": "timestamp",
-      "original": "2026-12-19T04:30:00Z"
+      "original": "2026-12-19T04:30:00Z",
+      "chain_hash": "8ec6a300e27255cd69759484e08668d7f057b0cf47fee4856f30fbcf50554cd7"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -362,7 +392,8 @@
       "row": 10,
       "line": 13,
       "column": "vibration_mm_s",
-      "original": "0.15"
+      "original": "0.15",
+      "chain_hash": "1c41896d1b9d40f768818d996edc19e49ab748f62a2d6a794e4fead671257197"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -371,7 +402,8 @@
       "row": 10,
       "line": 13,
       "column": "temp_degc",
-      "original": "76"
+      "original": "76",
+      "chain_hash": "df6829096aaafcd098d9163f6e4b188dcdd424dc50f8b358576cfce1c9828a25"
     },
     {
       "code": "UNIT_CONVERTED",
@@ -380,7 +412,8 @@
       "row": 10,
       "line": 13,
       "column": "pressure_kpa",
-      "original": "15.0"
+      "original": "15.0",
+      "chain_hash": "d541c1d7d0c8ec5447426b1853fd0a32a876a7a7f869a8a4fcd70c7ff7fac11b"
     },
     {
       "code": "RAGGED_ROW_EXTRA_FIELDS",
@@ -388,9 +421,24 @@
       "detail": "row has 7 fields for 6 columns; extra values cannot be mapped without guessing",
       "row": 11,
       "line": 14,
-      "original": "2026-12-19T04:35:00Z;0.15;76;15.0;RUNNING;ragged row;EXTRA FIELD"
+      "original": "2026-12-19T04:35:00Z;0.15;76;15.0;RUNNING;ragged row;EXTRA FIELD",
+      "chain_hash": "1fed5a1155b62a1610e80c9d6a3b991c5bf88cb876c43898697b265bf96ad461"
     }
   ],
   "findings_truncated": 0,
+  "ledger": {
+    "algorithm": "sha256-hash-chain",
+    "head": "1fed5a1155b62a1610e80c9d6a3b991c5bf88cb876c43898697b265bf96ad461",
+    "findings_chained": 34
+  },
+  "asset_quality": {
+    "unassigned": {
+      "data_rows": 11,
+      "accepted": 0,
+      "repaired": 8,
+      "quarantined": 3,
+      "score": 0.3636
+    }
+  },
   "fatal": null
 }

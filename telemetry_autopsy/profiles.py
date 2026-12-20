@@ -70,6 +70,12 @@ def _validate(profile: dict, path: str) -> None:
         fail("excel_date_system must be 1900 or 1904")
     if profile.get("locale") not in (None, "en-US", "en-GB", "de-DE"):
         fail("locale must be en-US, en-GB, or de-DE")
+    if profile.get("tick_bits") not in (None, 16, 32, 64):
+        raise ProfileError("profile tick_bits must be 16, 32, or 64")
+    if profile.get("tick_hz") is not None and \
+            not (isinstance(profile["tick_hz"], (int, float))
+                 and profile["tick_hz"] > 0):
+        raise ProfileError("profile tick_hz must be a positive number")
     interval = profile.get("sample_interval_seconds")
     if interval is not None and not (isinstance(interval, (int, float))
                                      and interval > 0):

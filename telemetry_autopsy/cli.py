@@ -14,9 +14,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from .engine import DELIMITERS, Options, process
+from .engine import DELIMITERS, Options, process, verify_audit_chain
 from .adjudication import DecisionError, load_decisions, write_template
-from .mqtt_out import MqttError, MqttPublisher, MqttSink, sparkplug_payload
+from .mqtt_out import MqttError, MqttPublisher, MqttSink, Spool, sparkplug_payload
 from .profiles import ProfileError, load_profile
 from .report import write_html_report
 
@@ -53,7 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "every row is accepted, repaired by a named rule, or "
                     "quarantined with a reason code, and the counts "
                     "reconcile in the audit file.")
-    parser.add_argument("input", help="delimited telemetry export to read")
+    parser.add_argument("input", nargs="?",
+                        help="delimited telemetry export to read")
     parser.add_argument("--out", help="clean output path "
                                       "(default: standard output)")
     parser.add_argument("--audit", help="audit JSON path "
@@ -96,6 +97,24 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Sparkplug B group id")
     parser.add_argument("--mqtt-node", default="autopsy",
                         help="Sparkplug B edge node id")
+    parser.add_argument("--mqtt-device",
+                        help="Sparkplug B device id; publishes DBIRTH "
+                             "and DDATA instead of NBIRTH and NDATA")
+    parser.add_argument("--mqtt-spool",
+                        help="SQLite offline spool: publishes queue "
+                             "here during a broker outage and flush "
+                             "on reconnect")
+    parser.add_argument("--mqtt-ingest-topic",
+                        help="live ingest: subscribe to this topic and "
+                             "process JSON messages as the input "
+                             "instead of a file")
+    parser.add_argument("--ingest-seconds", type=float, default=30,
+                        help="live ingest collection window")
+    parser.add_argument("--ingest-max-messages", type=int,
+                        help="stop live ingest after this many messages")
+    parser.add_argument("--verify-audit",
+                        help="verify the hash chain of an audit JSON "
+                             "file and exit")
     parser.add_argument("--state",
                         help="SQLite state file for idempotent "
                              "reprocessing across runs")
@@ -122,6 +141,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.verify_audit:
+        try:
+            document = json.loads(
+                Path(args.verify_audit).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"error: cannot read audit: {exc}", file=sys.stderr)
+            return 2
+        ok = verify_audit_chain(document)
+        print("audit chain: " + ("verified" if ok else "TAMPERED"))
+        return 0 if ok else 2
+    if not args.input and not args.mqtt_ingest_topic:
+        print("error: input is required unless --verify-audit or "
+              "--mqtt-ingest-topic is used", file=sys.stderr)
+        return 2
     profile = {}
     if args.profile:
         try:
@@ -157,6 +190,13 @@ def main(argv=None) -> int:
         or profile.get("excel_date_system"),
         input_format=args.input_format or profile.get("input_format"),
         state_path=args.state,
+        asset_path=profile.get("asset_path"),
+        asset_column=profile.get("asset_column"),
+        tick_bits=profile.get("tick_bits"),
+        tick_hz=profile.get("tick_hz") or 1000.0,
+        tick_epoch=profile.get("tick_epoch"),
+        flatline_suppress_statuses=profile.get(
+            "flatline_suppress_statuses") or [],
     )
     if args.decisions:
         try:
@@ -166,11 +206,37 @@ def main(argv=None) -> int:
             return 2
 
     input_path = Path(args.input)
-    try:
-        binary = input_path.open("rb")
-    except OSError as exc:
-        print(f"error: cannot read {args.input}: {exc}", file=sys.stderr)
-        return 2
+    if args.mqtt_ingest_topic:
+        if not args.mqtt_host:
+            print("error: --mqtt-ingest-topic needs --mqtt-host",
+                  file=sys.stderr)
+            return 2
+        import io as _io
+        collector = MqttPublisher(args.mqtt_host, port=args.mqtt_port,
+                                  use_tls=args.mqtt_tls,
+                                  client_id="telemetry-autopsy-ingest")
+        try:
+            collector.connect()
+            lines = []
+            collector.subscribe(
+                args.mqtt_ingest_topic,
+                lambda _topic, payload: lines.append(payload))
+            collector.listen(duration=args.ingest_seconds,
+                             max_messages=args.ingest_max_messages)
+            collector.close()
+        except (MqttError, OSError) as exc:
+            print(f"error: live ingest failed: {exc}", file=sys.stderr)
+            return 2
+        binary = _io.BytesIO(b"\n".join(lines) + b"\n")
+        input_path = Path("mqtt-ingest.jsonl")
+        options.input_format = "jsonl"
+    else:
+        try:
+            binary = input_path.open("rb")
+        except OSError as exc:
+            print(f"error: cannot read {args.input}: {exc}",
+                  file=sys.stderr)
+            return 2
 
     if args.format == "sqlite" and not args.out:
         print("error: --format sqlite requires --out PATH.db",
@@ -233,9 +299,24 @@ def main(argv=None) -> int:
                   f"{args.mqtt_host}:{args.mqtt_port}: {exc}",
                   file=sys.stderr)
             return 2
+        spool = Spool(args.mqtt_spool) if args.mqtt_spool else None
+        if spool is not None and spool.pending():
+            spool.flush(publisher)
         mqtt_sink = MqttSink(publisher, args.mqtt_prefix,
                              mode=args.mqtt_mode,
-                             group=args.mqtt_group, node=args.mqtt_node)
+                             group=args.mqtt_group, node=args.mqtt_node,
+                             device=args.mqtt_device, spool=spool)
+        if args.mqtt_mode == "sparkplug":
+            command_topic = (f"spBv1.0/{args.mqtt_group}/"
+                             f"{'DCMD' if args.mqtt_device else 'NCMD'}/"
+                             f"{args.mqtt_node}"
+                             + (f"/{args.mqtt_device}"
+                                if args.mqtt_device else ""))
+            try:
+                publisher.subscribe(command_topic,
+                                    mqtt_sink.handle_rebirth_command)
+            except (MqttError, OSError):
+                pass  # rebirth is best-effort; publishing continues
         options.on_quarantine = mqtt_sink.quarantine
         file_sink = sink
 

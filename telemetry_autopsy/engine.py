@@ -24,7 +24,7 @@ from .timestamps import Quarantine, format_utc, parse_timestamp
 from .values import canonical_column_name, canonical_unit, parse_cell, \
     split_header_unit
 
-VERSION = "0.3.0"
+VERSION = "1.0.0"
 MAX_COLUMNS = 512
 MAX_FIELD_BYTES = 1_000_000
 MAX_STORED_FINDINGS = 10_000
@@ -57,6 +57,12 @@ class Options:
     input_format: str | None = None   # delimited, jsonl, json, xml
     state_path: str | None = None
     decisions: list = field(default_factory=list)
+    asset_path: str | None = None
+    asset_column: str | None = None
+    tick_bits: int | None = None
+    tick_hz: float = 1000.0
+    tick_epoch: str | None = None
+    flatline_suppress_statuses: list = field(default_factory=list)
     on_quarantine: object = None      # callable(finding dict) or None
 
 
@@ -72,6 +78,8 @@ class Audit:
     findings_truncated: int = 0
     fatal: str | None = None
     on_quarantine: object = None
+    chain_head: str = "0" * 64
+    asset_counts: dict = field(default_factory=dict)
 
     def record(self, code, severity, detail, row=None, line=None,
                column=None, original=None):
@@ -98,6 +106,11 @@ class Audit:
                 ).decode("ascii")
             else:
                 finding["original"] = text
+        canonical = json.dumps(finding, sort_keys=True,
+                               ensure_ascii=False, default=str)
+        self.chain_head = hashlib.sha256(
+            (self.chain_head + canonical).encode("utf-8")).hexdigest()
+        finding["chain_hash"] = self.chain_head
         self.findings.append(finding)
         if severity == "quarantine" and self.on_quarantine is not None:
             self.on_quarantine(dict(finding))
@@ -137,6 +150,20 @@ class Audit:
             "reason_counts": dict(sorted(self.reason_counts.items())),
             "findings": self.findings,
             "findings_truncated": self.findings_truncated,
+            "ledger": {"algorithm": "sha256-hash-chain",
+                       "head": self.chain_head,
+                       "findings_chained": len(self.findings)},
+            "asset_quality": {
+                asset: {
+                    **counts,
+                    "score": round(
+                        (counts["accepted"]
+                         + 0.5 * counts["repaired"])
+                        / counts["data_rows"], 4)
+                    if counts["data_rows"] else None,
+                }
+                for asset, counts in sorted(self.asset_counts.items())
+            },
             "fatal": self.fatal,
         }
 
@@ -216,6 +243,15 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
     audit = Audit(input_name=input_name)
     audit.on_quarantine = options.on_quarantine
     matched_decisions = set()
+    tick_state = {"last_raw": None, "unwrapped": 0}
+
+    def note_asset(asset, bucket):
+        counts = audit.asset_counts.setdefault(
+            asset or options.asset_path or "unassigned",
+            {"data_rows": 0, "accepted": 0, "repaired": 0,
+             "quarantined": 0})
+        counts["data_rows"] += 1
+        counts[bucket] += 1
     buffered = io.BufferedReader(binary_stream) \
         if not isinstance(binary_stream, io.BufferedReader) else binary_stream
     sample = buffered.peek(65536)[:65536]
@@ -287,6 +323,7 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                 row_number += 1
                 audit.counts["data_rows"] += 1
                 audit.counts["quarantined"] += 1
+                note_asset(None, "quarantined")
                 audit.record(code, "quarantine", detail,
                              row=row_number, line=line_number,
                              original=original)
@@ -370,6 +407,7 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                    for field in [record[timestamp_index]]
                    if timestamp_index < len(record)):
                 audit.counts["quarantined"] += 1
+                note_asset(None, "quarantined")
                 audit.record("INVALID_ENCODING_OR_NUL", "quarantine",
                              "timestamp cell contains NUL bytes or "
                              "undecodable bytes; raw bytes preserved "
@@ -380,6 +418,7 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                 continue
             if len(record) > len(header):
                 audit.counts["quarantined"] += 1
+                note_asset(None, "quarantined")
                 audit.record("RAGGED_ROW_EXTRA_FIELDS", "quarantine",
                              f"row has {len(record)} fields for "
                              f"{len(header)} columns; extra values cannot "
@@ -398,6 +437,30 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                 record = record + [""] * (len(header) - len(record))
 
             raw_timestamp = record[timestamp_index]
+            if options.tick_bits:
+                try:
+                    raw_tick = int(float(raw_timestamp))
+                except ValueError:
+                    raw_tick = None
+                if raw_tick is not None:
+                    modulus = 1 << options.tick_bits
+                    if tick_state["last_raw"] is None:
+                        tick_state["unwrapped"] = raw_tick
+                    else:
+                        delta = (raw_tick - tick_state["last_raw"]) \
+                            % modulus
+                        tick_state["unwrapped"] += delta
+                    tick_state["last_raw"] = raw_tick
+                    from datetime import datetime, timedelta, timezone
+                    epoch = datetime.fromisoformat(
+                        (options.tick_epoch
+                         or "1970-01-01T00:00:00Z").replace(
+                             "Z", "+00:00"))
+                    instant = epoch + timedelta(
+                        seconds=tick_state["unwrapped"]
+                        / options.tick_hz)
+                    raw_timestamp = instant.astimezone(
+                        timezone.utc).isoformat().replace("+00:00", "Z")
             try:
                 instant, ts_repairs = parse_timestamp(
                     raw_timestamp, locale=options.locale,
@@ -441,6 +504,7 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                         audit.counts["adjudications_applied"] += 1
                 if instant is None:
                     audit.counts["quarantined"] += 1
+                    note_asset(None, "quarantined")
                     audit.record(exc.code, "quarantine", exc.detail,
                                  row=row_number, line=line_number,
                                  column="timestamp",
@@ -577,7 +641,14 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                     last_value, run = flatline.get(name, (None, 0))
                     run = run + 1 if cell.value == last_value else 1
                     flatline[name] = (cell.value, run)
-                    if run >= FLATLINE_RUN:
+                    status_values = {
+                        str(record[i]).strip().upper()
+                        for i, (col_name, _h, _u) in enumerate(columns)
+                        if col_name == "status" and i < len(record)}
+                    suppressed = bool(status_values & {
+                        value.upper() for value in
+                        options.flatline_suppress_statuses})
+                    if run >= FLATLINE_RUN and not suppressed:
                         audit.record(
                             "FLATLINE_SUSPECT", "flag",
                             f"{name} has held {cell.value} for {run} "
@@ -599,6 +670,7 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                 state_db.commit()
                 if cursor.rowcount == 0:
                     audit.counts["quarantined"] += 1
+                    note_asset(None, "quarantined")
                     audit.record(
                         "DUPLICATE_ALREADY_PROCESSED", "quarantine",
                         "identical clean row was processed in an "
@@ -606,7 +678,13 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                         "for idempotent reprocessing",
                         row=row_number, line=line_number)
                     continue
-            audit.counts["repaired" if repaired else "accepted"] += 1
+            bucket = "repaired" if repaired else "accepted"
+            audit.counts[bucket] += 1
+            asset_value = clean.get(options.asset_column) \
+                if options.asset_column else None
+            if options.asset_path and "asset" not in clean:
+                clean["asset"] = options.asset_path
+            note_asset(asset_value, bucket)
             sink(clean)
     except csv.Error as exc:
         audit.fatal = (f"CSV_STRUCTURE_ERROR: {exc}; a field may exceed "
@@ -638,3 +716,19 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
             audit.fatal = "EMPTY_INPUT: input contains no rows at all"
         audit.record(audit.fatal.split(":")[0], "file", audit.fatal)
     return audit
+
+
+def verify_audit_chain(audit: dict) -> bool:
+    """Recompute the findings hash chain; True when untampered."""
+    head = "0" * 64
+    for finding in audit.get("findings", []):
+        recorded = finding.get("chain_hash")
+        body = {key: value for key, value in finding.items()
+                if key != "chain_hash"}
+        canonical = json.dumps(body, sort_keys=True,
+                               ensure_ascii=False, default=str)
+        head = hashlib.sha256(
+            (head + canonical).encode("utf-8")).hexdigest()
+        if head != recorded:
+            return False
+    return head == audit.get("ledger", {}).get("head", head)

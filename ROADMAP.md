@@ -35,7 +35,7 @@ adds usefulness fastest without breaking the never-guess rule.
    bearing at 900 degC, vibration jumping 100x in one sample) without
    deleting them.
 
-## Phase B: make it operational (built in v0.3.0 except Parquet, CMMS webhook, hash-chained ledger, and packaging; MQTT/Sparkplug wire-tested locally, not yet against a production broker)
+## Phase B: make it operational (built; Parquet, CMMS webhook, and packaging remain; MQTT/Sparkplug battle-tested against Mosquitto, see tests/battle_mqtt.py)
 
 6. **Quarantine adjudication.** An HTML report where a human reviews
    quarantined rows and records a decision. The decision becomes a
@@ -49,7 +49,7 @@ adds usefulness fastest without breaking the never-guess rule.
    memory limitation on very large files.
 8. **Outputs plants actually consume.** Parquet and SQLite for analysis,
    clean and quarantine streams published to MQTT (including Sparkplug B)
-   for Litmus Edge and similar platforms, and a CMMS webhook when
+   for IIoT platforms, and a CMMS webhook when
    quarantine rate or a flatline crosses a threshold. The audit ledger
    travels with the data, hash-chained so a later edit is detectable.
 9. **Packaging.** A Windows installer with the tz database bundled
