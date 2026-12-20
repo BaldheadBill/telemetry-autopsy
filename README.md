@@ -47,7 +47,8 @@ Accepted is 0 because every kept row needed imperial-to-metric unit
 conversion. The 3 quarantined rows are the ambiguous date `03/04/2026`,
 the daylight-saving fold `2026-11-01 01:30:00` in New York (that wall
 time happened twice), and the ragged row with an extra field. Expected
-outputs are committed at `examples/clean.jsonl` and `examples/audit.json`.
+outputs are committed at `examples/clean.jsonl` and `examples/audit.json`,
+and a 44-second walkthrough is at `examples/demo.mp4`.
 
 Clean output is JSON Lines by default, or CSV with `--format csv`. CSV
 output escapes spreadsheet formula injection: a status cell reading
