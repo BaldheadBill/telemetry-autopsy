@@ -2,6 +2,14 @@
 
 **Code Olympics Winter Championship 2026, Precision discipline.**
 
+Provenance-ledger ingest for hostile plant telemetry exports: every row
+accepted, repaired by a named rule, or quarantined with a reason code.
+Standard library only, nothing to install. Start it with:
+
+```bash
+python3 -m telemetry_autopsy examples/hostile_export.csv --profile examples/plant_profile.json --out clean.jsonl --audit audit.json
+```
+
 Plant telemetry exports lie by omission. A historian dump mixes timezones,
 decimal commas, sentinel values, and units, and most cleaning tools quietly
 coerce, drop, or guess their way through it. The result looks clean and
