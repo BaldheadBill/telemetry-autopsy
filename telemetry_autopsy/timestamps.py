@@ -145,8 +145,123 @@ def _parse_excel_serial(text: str, system: int, tz):
     return _attach_timezone(naive, tz, text, repairs), repairs
 
 
+MONTHS = {name: index + 1 for index, name in enumerate(
+    ["january", "february", "march", "april", "may", "june", "july",
+     "august", "september", "october", "november", "december"])}
+MONTHS.update({name[:3]: number for name, number in list(MONTHS.items())})
+MONTHS["sept"] = 9
+WEEKDAYS = {name: index for index, name in enumerate(
+    ["monday", "tuesday", "wednesday", "thursday", "friday",
+     "saturday", "sunday"])}
+WEEKDAYS.update({name[:3]: number
+                 for name, number in list(WEEKDAYS.items())})
+
+_PLAIN_RE = re.compile(
+    r"^(?:(?P<weekday>[A-Za-z]+)\.?[, ]+)?"
+    r"(?:(?P<month1>[A-Za-z]+)\.? (?P<day1>\d{1,2})(?:st|nd|rd|th)?"
+    r"|(?P<day2>\d{1,2})(?:st|nd|rd|th)? (?P<month2>[A-Za-z]+)\.?)"
+    r"(?:,? (?P<year>\d{4}))?"
+    r"(?:,? (?:at )?(?P<time>\d{1,2}:\d{2}(?::\d{2})?"
+    r"(?:\s*[AaPp][Mm])?|noon|midnight))?"
+    r"(?: (?P<zone>[A-Za-z]{1,5}))?$",
+    re.IGNORECASE)
+
+
+def _parse_plain_language(text, raw, tz, reference_date):
+    lowered = text.lower()
+    for word, offset_days in (("today", 0), ("yesterday", -1),
+                              ("tomorrow", 1)):
+        if lowered.startswith(word):
+            if reference_date is None:
+                raise Quarantine(
+                    "RELATIVE_DATE",
+                    f"{raw!r} is relative; declare reference_date in "
+                    "the profile so it resolves against a stated day, "
+                    "never against whenever the tool happens to run")
+            from datetime import date, timedelta as _td
+            base = date.fromisoformat(reference_date) + _td(
+                days=offset_days)
+            rest = text[len(word):].strip(" ,")
+            if rest.lower().startswith("at "):
+                rest = rest[3:]
+            rewritten = (f"{base.strftime('%B')} {base.day}, "
+                         f"{base.year}" + (f" {rest}" if rest else ""))
+            instant, repairs = parse_timestamp(rewritten, tz=tz)
+            return instant, repairs + ["RELATIVE_DATE_RESOLVED"]
+    match = _PLAIN_RE.match(text)
+    if not match:
+        return None
+    parts = match.groupdict()
+    month_name = (parts["month1"] or parts["month2"]).lower()
+    if month_name not in MONTHS:
+        return None
+    if parts["year"] is None:
+        raise Quarantine(
+            "MISSING_YEAR",
+            f"{raw!r} names no year; refusing to assume the current "
+            "year")
+    day = int(parts["day1"] or parts["day2"])
+    hour = minute = second = 0
+    repairs = ["PLAIN_LANGUAGE_DATE"]
+    time_text = (parts["time"] or "").lower()
+    if time_text == "noon":
+        hour = 12
+    elif time_text == "midnight":
+        hour = 0
+    elif time_text:
+        ampm = None
+        if time_text.endswith(("am", "pm")):
+            ampm = time_text[-2:]
+            time_text = time_text[:-2].strip()
+        fields = [int(field) for field in time_text.split(":")]
+        hour, minute = fields[0], fields[1]
+        second = fields[2] if len(fields) > 2 else 0
+        if ampm:
+            if not 1 <= hour <= 12:
+                raise Quarantine(
+                    "INVALID_TIMESTAMP",
+                    f"{raw!r} has hour {hour} with {ampm}")
+            if ampm == "pm" and hour != 12:
+                hour += 12
+            elif ampm == "am" and hour == 12:
+                hour = 0
+            repairs.append("AMPM_CONVERTED")
+    naive, make_repairs = _make(int(parts["year"]), MONTHS[month_name],
+                                day, hour, minute, second, None, raw)
+    repairs.extend(make_repairs)
+    if parts["weekday"]:
+        weekday = WEEKDAYS.get(parts["weekday"].lower())
+        if weekday is None:
+            return None
+        if naive.weekday() != weekday:
+            raise Quarantine(
+                "WEEKDAY_MISMATCH",
+                f"{raw!r} says {parts['weekday']} but the date is a "
+                f"{naive.strftime('%A')}; one of them is wrong and "
+                "guessing which would corrupt the record")
+        repairs.append("WEEKDAY_VERIFIED")
+    zone = (parts["zone"] or "").upper()
+    if zone in ("UTC", "GMT", "Z"):
+        return naive.replace(tzinfo=UTC), repairs
+    if zone:
+        raise Quarantine(
+            "AMBIGUOUS_TIMEZONE_ABBREV",
+            f"{raw!r} uses timezone abbreviation {zone}, which names "
+            "different offsets in different places; declare the "
+            "timezone in the profile instead")
+    if parts["time"] is None:
+        if tz is None:
+            raise Quarantine(
+                "DATE_ONLY",
+                f"{raw!r} has no time of day and no --timezone was "
+                "given")
+        repairs.append("DATE_ONLY_MIDNIGHT")
+    return _attach_timezone(naive, tz, raw, repairs), repairs
+
+
 def parse_timestamp(raw: str, locale: str | None = None, tz=None,
-                    excel_date_system: int | None = None):
+                    excel_date_system: int | None = None,
+                    reference_date: str | None = None):
     """Return ``(utc_datetime, repair_codes)`` or raise :class:`Quarantine`."""
     text = raw.strip()
     if not text:
@@ -248,6 +363,10 @@ def parse_timestamp(raw: str, locale: str | None = None, tz=None,
         if excel_date_system in (1900, 1904):
             return _parse_excel_serial(text, excel_date_system, tz)
         return _parse_epoch(text)
+
+    plain = _parse_plain_language(text, raw, tz, reference_date)
+    if plain is not None:
+        return plain
 
     raise Quarantine("UNRECOGNIZED_TIMESTAMP",
                      f"{raw!r} matches no supported timestamp format")

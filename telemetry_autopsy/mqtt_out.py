@@ -322,7 +322,34 @@ def _field_bytes(number: int, raw: bytes) -> bytes:
     return _varint((number << 3) | 2) + _varint(len(raw)) + raw
 
 
-def _metric(name, value, timestamp_ms, alias=None):
+UNITS = {"mm_s": "mm/s", "degc": "degC", "kpa": "kPa", "kw": "kW",
+         "hz": "Hz", "m3_h": "m3/h", "mm": "mm", "kg": "kg",
+         "nm": "Nm", "ohm": "ohm", "rpm": "rpm", "pct": "%",
+         "a": "A", "v": "V"}
+
+
+def _property_set(properties: dict) -> bytes:
+    body = b""
+    for key in properties:
+        body += _field_bytes(1, key.encode("utf-8"))
+    for value in properties.values():
+        if isinstance(value, str):
+            prop = _field_varint(1, 12) + _field_bytes(
+                8, value.encode("utf-8"))
+        elif isinstance(value, bool):
+            prop = _field_varint(1, 11) + _field_varint(
+                7, 1 if value else 0)
+        elif isinstance(value, int):
+            prop = _field_varint(1, 3) + _field_varint(
+                3, value & 0xFFFFFFFF)
+        else:
+            prop = _field_varint(1, 10) + _varint((6 << 3) | 1) \
+                + struct.pack("<d", float(value))
+        body += _field_bytes(2, prop)
+    return body
+
+
+def _metric(name, value, timestamp_ms, alias=None, properties=None):
     body = b""
     if name is not None:
         body += _field_bytes(1, name.encode("utf-8"))
@@ -330,30 +357,53 @@ def _metric(name, value, timestamp_ms, alias=None):
         body += _field_varint(2, alias)
     body += _field_varint(3, timestamp_ms)
     if value is None:
-        body += _field_varint(4, 12)      # String datatype, null value
+        datatype, value_bytes = 12, b""
+        body += _field_varint(4, datatype)
         body += _field_varint(7, 1)       # is_null
     elif isinstance(value, bool):
         body += _field_varint(4, 11)
-        body += _field_varint(14, 1 if value else 0)
+        value_bytes = _field_varint(14, 1 if value else 0)
+    elif isinstance(value, int) and -(2 ** 31) <= value < 2 ** 31:
+        body += _field_varint(4, 3)       # Int32
+        value_bytes = _field_varint(10, value & 0xFFFFFFFF)
     elif isinstance(value, int):
-        if -(2 ** 31) <= value < 2 ** 31:
-            body += _field_varint(4, 3)   # Int32
-            body += _field_varint(10, value & 0xFFFFFFFF)
-        else:
-            body += _field_varint(4, 4)   # Int64
-            body += _field_varint(11, value)
+        body += _field_varint(4, 4)       # Int64
+        value_bytes = _field_varint(11, value)
     elif isinstance(value, float):
         body += _field_varint(4, 10)      # Double
-        body += _varint((13 << 3) | 1) + struct.pack("<d", value)
+        value_bytes = _varint((13 << 3) | 1) + struct.pack("<d", value)
     else:
         body += _field_varint(4, 12)      # String
-        body += _field_bytes(15, str(value).encode("utf-8"))
+        value_bytes = _field_bytes(15, str(value).encode("utf-8"))
+    if properties:
+        body += _field_bytes(9, _property_set(properties))
+    body += value_bytes
+    return body
+
+
+def _template_metric(name, row, timestamp_ms, definition):
+    """Sparkplug Template definition (birth) or instance (data)."""
+    template = _field_bytes(1, b"1.0")  # version
+    for member, value in row.items():
+        if member == "timestamp":
+            continue
+        template += _field_bytes(2, _metric(
+            member, None if definition else value, timestamp_ms))
+    if not definition:
+        template += _field_bytes(4, name.encode("utf-8"))
+    body = _field_bytes(1, name.encode("utf-8"))
+    body += _field_varint(3, timestamp_ms)
+    body += _field_varint(4, 19)          # Template datatype
+    body += _field_bytes(18, template)    # template_value
     return body
 
 
 def sparkplug_payload(row: dict, seq: int, bd_seq: int | None = None,
                       aliases: dict | None = None,
-                      alias_only: bool = False):
+                      alias_only: bool = False,
+                      with_properties: bool = False,
+                      template_name: str | None = None,
+                      template_definition: bool = False):
     stamp = row.get("timestamp")
     try:
         instant = datetime.fromisoformat(
@@ -369,9 +419,20 @@ def sparkplug_payload(row: dict, seq: int, bd_seq: int | None = None,
         if name == "timestamp":
             continue
         alias = aliases.get(name) if aliases else None
+        properties = None
+        if with_properties:
+            properties = {"Quality": 192 if value is not None else 0}
+            suffix = name.rsplit("_", 1)[-1]
+            unit = UNITS.get(suffix) or UNITS.get(
+                "_".join(name.rsplit("_", 2)[-2:]))
+            if unit:
+                properties["engUnit"] = unit
         payload += _field_bytes(2, _metric(
             None if alias_only else name, value, timestamp_ms,
-            alias=alias))
+            alias=alias, properties=properties))
+    if template_name:
+        payload += _field_bytes(2, _template_metric(
+            template_name, row, timestamp_ms, template_definition))
     payload += _field_varint(3, seq % 256)
     return payload
 
@@ -382,7 +443,8 @@ class MqttSink:
     def __init__(self, publisher: MqttPublisher, prefix: str,
                  mode: str = "json", group: str = "TelemetryAutopsy",
                  node: str = "autopsy", device: str | None = None,
-                 spool: Spool | None = None, bd_seq: int = 0):
+                 spool: Spool | None = None, bd_seq: int = 0,
+                 template: bool = False):
         self.publisher = publisher
         self.prefix = prefix.rstrip("/")
         self.mode = mode
@@ -393,6 +455,7 @@ class MqttSink:
         self._born = False
         self._aliases = {}
         self._last_row = None
+        self.template = template
 
     def _sparkplug_topic(self, kind):
         topic = f"spBv1.0/{self.group}/{kind}/{self.node}"
@@ -416,8 +479,11 @@ class MqttSink:
         kind = "DBIRTH" if self.device else "NBIRTH"
         self._publish(
             self._sparkplug_topic(kind),
-            sparkplug_payload(row, self.seq, bd_seq=self.bd_seq,
-                              aliases=self._aliases))
+            sparkplug_payload(
+                row, self.seq, bd_seq=self.bd_seq,
+                aliases=self._aliases, with_properties=True,
+                template_name="TelemetryRow" if self.template else None,
+                template_definition=True))
         self.seq += 1
         self._born = True
 
@@ -434,9 +500,11 @@ class MqttSink:
             kind = "DDATA" if self.device else "NDATA"
             self._publish(
                 self._sparkplug_topic(kind),
-                sparkplug_payload(row, self.seq,
-                                  aliases=self._aliases,
-                                  alias_only=True))
+                sparkplug_payload(
+                    row, self.seq, aliases=self._aliases,
+                    alias_only=True,
+                    template_name="TelemetryRow" if self.template
+                    else None))
             self.seq += 1
         else:
             self._publish(

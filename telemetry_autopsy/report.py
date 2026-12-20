@@ -15,16 +15,38 @@ def write_html_report(audit: dict, path: str) -> None:
     reasons = "".join(
         f"<tr><td>{_esc(code)}</td><td>{count}</td></tr>"
         for code, count in audit["reason_counts"].items())
-    findings = "".join(
-        "<tr>"
-        f"<td>{_esc(f.get('row', ''))}</td>"
-        f"<td>{_esc(f.get('column', ''))}</td>"
-        f"<td>{_esc(f['severity'])}</td>"
-        f"<td>{_esc(f['code'])}</td>"
-        f"<td>{_esc(f['detail'])}</td>"
-        f"<td>{_esc(f.get('original', ''))}</td>"
-        "</tr>"
-        for f in audit["findings"])
+    adjudicable = {"AMBIGUOUS_DATE", "AMBIGUOUS_TIMEZONE",
+                   "DATE_ONLY", "UNRECOGNIZED_TIMESTAMP",
+                   "UNKNOWN_UNIT", "DIMENSION_MISMATCH",
+                   "SENTINEL_VALUE", "INVALID_ENCODING_OR_NUL"}
+    rows_html = []
+    for f in audit["findings"]:
+        action_cell = ""
+        if f["code"] in adjudicable and f.get("row") is not None:
+            action_cell = (
+                f'<select class="decision" data-row="{f["row"]}" '
+                f'data-code="{_esc(f["code"])}" '
+                f'data-column="{_esc(f.get("column") or "")}" '
+                f'data-original="{_esc(f.get("original") or "")}">'
+                "<option value=''>review...</option>"
+                "<option>confirm_quarantine</option>"
+                "<option>accept_with_locale:en-US</option>"
+                "<option>accept_with_locale:en-GB</option>"
+                "</select>"
+                '<input class="decision-value" size="18" '
+                'placeholder="or accept_value:N / '
+                'accept_timestamp:ISO / accept_with_timezone:Zone">')
+        rows_html.append(
+            "<tr>"
+            f"<td>{_esc(f.get('row', ''))}</td>"
+            f"<td>{_esc(f.get('column', ''))}</td>"
+            f"<td>{_esc(f['severity'])}</td>"
+            f"<td>{_esc(f['code'])}</td>"
+            f"<td>{_esc(f['detail'])}</td>"
+            f"<td>{_esc(f.get('original', ''))}</td>"
+            f"<td>{action_cell}</td>"
+            "</tr>")
+    findings = "".join(rows_html)
     fatal = (f"<p class='fatal'>Fatal: {_esc(audit['fatal'])}</p>"
              if audit["fatal"] else "")
     document = f"""<!DOCTYPE html>
@@ -57,7 +79,36 @@ format {_esc(audit['options'].get('input_format') or 'delimited')}</p>
 <table><tr><th>Code</th><th>Count</th></tr>{reasons}</table>
 <h2>Findings</h2>
 <table><tr><th>Row</th><th>Column</th><th>Severity</th><th>Code</th>
-<th>Detail</th><th>Original</th></tr>{findings}</table>
+<th>Detail</th><th>Original</th><th>Adjudication</th></tr>
+{findings}</table>
+<button onclick="exportDecisions()">Download decisions.json</button>
+<p>Choose an action for reviewed rows, download the decisions file,
+then rerun with <code>--decisions decisions.json</code>. Decisions
+apply only to the exact row, code, column, and original text
+reviewed here.</p>
+<script>
+function exportDecisions() {{
+  const decisions = [];
+  document.querySelectorAll("select.decision").forEach(sel => {{
+    const custom = sel.parentElement.querySelector(
+      "input.decision-value").value.trim();
+    const action = custom || sel.value;
+    if (!action) return;
+    decisions.push({{row: Number(sel.dataset.row),
+      code: sel.dataset.code,
+      column: sel.dataset.column || null,
+      original: sel.dataset.original || null,
+      action: action, note: ""}});
+  }});
+  const blob = new Blob([JSON.stringify(
+    {{decisions: decisions}}, null, 2)],
+    {{type: "application/json"}});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "decisions.json";
+  link.click();
+}}
+</script>
 <p>Findings truncated beyond storage cap:
 {audit['findings_truncated']}</p>
 </body></html>

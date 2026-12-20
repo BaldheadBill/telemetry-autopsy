@@ -1,6 +1,6 @@
 {
   "tool": "telemetry-autopsy",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "input": "hostile_export.csv",
   "encoding": "utf-8",
   "delimiter": ";",

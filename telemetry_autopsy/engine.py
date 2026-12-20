@@ -24,7 +24,7 @@ from .timestamps import Quarantine, format_utc, parse_timestamp
 from .values import canonical_column_name, canonical_unit, parse_cell, \
     split_header_unit
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_COLUMNS = 512
 MAX_FIELD_BYTES = 1_000_000
 MAX_STORED_FINDINGS = 10_000
@@ -63,6 +63,8 @@ class Options:
     tick_hz: float = 1000.0
     tick_epoch: str | None = None
     flatline_suppress_statuses: list = field(default_factory=list)
+    reference_date: str | None = None
+    schema: str = "first"
     on_quarantine: object = None      # callable(finding dict) or None
 
 
@@ -283,9 +285,10 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
         text_stream = io.TextIOWrapper(
             buffered, encoding=audit.encoding,
             errors="surrogateescape", newline="")
-        records = jsonl_records(text_stream)
+        records = jsonl_records(text_stream, schema=options.schema)
     elif input_format == "json":
-        records = json_array_records(buffered, audit.encoding)
+        records = json_array_records(buffered, audit.encoding,
+                                     schema=options.schema)
     elif input_format == "xml":
         records = xml_records(buffered)
     else:
@@ -312,6 +315,9 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
         state_db.execute(
             "CREATE TABLE IF NOT EXISTS processed_rows "
             "(row_hash TEXT PRIMARY KEY, input_name TEXT)")
+        state_db.execute(
+            "CREATE TABLE IF NOT EXISTS seen_timestamps "
+            "(stamp TEXT PRIMARY KEY)")
         state_db.commit()
     try:
         for record, line_number, pre_quarantine in records:
@@ -465,7 +471,8 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                 instant, ts_repairs = parse_timestamp(
                     raw_timestamp, locale=options.locale,
                     tz=options.timezone,
-                    excel_date_system=options.excel_date_system)
+                    excel_date_system=options.excel_date_system,
+                                reference_date=options.reference_date)
             except Quarantine as exc:
                 decision = find_decision(
                     options.decisions, row_number, exc.code,
@@ -519,7 +526,14 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                              column="timestamp", original=raw_timestamp)
 
             stamp = format_utc(instant)
-            if stamp in seen_timestamps:
+            duplicate_stamp = stamp in seen_timestamps
+            if not duplicate_stamp and state_db is not None:
+                cursor = state_db.execute(
+                    "INSERT OR IGNORE INTO seen_timestamps "
+                    "(stamp) VALUES (?)", (stamp,))
+                state_db.commit()
+                duplicate_stamp = cursor.rowcount == 0
+            if duplicate_stamp:
                 audit.record("DUPLICATE_TIMESTAMP", "flag",
                              f"timestamp {stamp} already appeared; "
                              "row kept, never dropped",

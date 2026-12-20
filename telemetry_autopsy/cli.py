@@ -17,6 +17,7 @@ from pathlib import Path
 from .engine import DELIMITERS, Options, process, verify_audit_chain
 from .adjudication import DecisionError, load_decisions, write_template
 from .mqtt_out import MqttError, MqttPublisher, MqttSink, Spool, sparkplug_payload
+from .parquet_out import write_parquet
 from .profiles import ProfileError, load_profile
 from .report import write_html_report
 
@@ -36,6 +37,15 @@ def _load_timezone(name: str | None):
     if name.upper() in ("UTC", "Z"):
         from datetime import timezone
         return timezone.utc
+    import re
+    fixed = re.match(r"^UTC([+-])(\d{1,2})(?::(\d{2}))?$",
+                     name.upper())
+    if fixed:
+        from datetime import timedelta, timezone
+        sign = 1 if fixed.group(1) == "+" else -1
+        return timezone(sign * timedelta(
+            hours=int(fixed.group(2)),
+            minutes=int(fixed.group(3) or 0)))
     try:
         from zoneinfo import ZoneInfo
         return ZoneInfo(name)
@@ -100,6 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mqtt-device",
                         help="Sparkplug B device id; publishes DBIRTH "
                              "and DDATA instead of NBIRTH and NDATA")
+    parser.add_argument("--mqtt-template", action="store_true",
+                        help="Sparkplug B: declare a TelemetryRow "
+                             "template in the birth certificate and "
+                             "publish template instances with data")
     parser.add_argument("--mqtt-spool",
                         help="SQLite offline spool: publishes queue "
                              "here during a broker outage and flush "
@@ -118,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state",
                         help="SQLite state file for idempotent "
                              "reprocessing across runs")
-    parser.add_argument("--format", choices=("jsonl", "csv", "sqlite"),
+    parser.add_argument("--format", choices=("jsonl", "csv", "sqlite", "parquet"),
                         default="jsonl", help="clean output format")
     parser.add_argument("--locale", choices=("en-US", "en-GB", "de-DE"),
                         help="date order and number convention; without "
@@ -197,6 +211,8 @@ def main(argv=None) -> int:
         tick_epoch=profile.get("tick_epoch"),
         flatline_suppress_statuses=profile.get(
             "flatline_suppress_statuses") or [],
+        reference_date=profile.get("reference_date"),
+        schema=profile.get("schema") or "first",
     )
     if args.decisions:
         try:
@@ -238,12 +254,14 @@ def main(argv=None) -> int:
                   file=sys.stderr)
             return 2
 
-    if args.format == "sqlite" and not args.out:
-        print("error: --format sqlite requires --out PATH.db",
+    if args.format in ("sqlite", "parquet") and not args.out:
+        print(f"error: --format {args.format} requires --out PATH",
               file=sys.stderr)
         return 2
     out_stream = open(args.out, "w", encoding="utf-8", newline="") \
-        if args.out and args.format != "sqlite" else sys.stdout
+        if args.out and args.format not in ("sqlite", "parquet") \
+        else sys.stdout
+    parquet_rows = []
     csv_writer = None
     csv_header_written = False
     sqlite_db = sqlite3.connect(args.out) \
@@ -252,6 +270,9 @@ def main(argv=None) -> int:
 
     def sink(row: dict) -> None:
         nonlocal csv_writer, csv_header_written, sqlite_columns
+        if args.format == "parquet":
+            parquet_rows.append(dict(row))
+            return
         if args.format == "sqlite":
             if sqlite_columns is None:
                 sqlite_columns = list(row.keys())
@@ -305,7 +326,8 @@ def main(argv=None) -> int:
         mqtt_sink = MqttSink(publisher, args.mqtt_prefix,
                              mode=args.mqtt_mode,
                              group=args.mqtt_group, node=args.mqtt_node,
-                             device=args.mqtt_device, spool=spool)
+                             device=args.mqtt_device, spool=spool,
+                             template=args.mqtt_template)
         if args.mqtt_mode == "sparkplug":
             command_topic = (f"spBv1.0/{args.mqtt_group}/"
                              f"{'DCMD' if args.mqtt_device else 'NCMD'}/"
@@ -331,10 +353,12 @@ def main(argv=None) -> int:
         if publisher is not None:
             publisher.close()
         return 2
+    if args.format == "parquet":
+        write_parquet(parquet_rows, args.out)
     if sqlite_db is not None:
         sqlite_db.commit()
         sqlite_db.close()
-    elif args.out:
+    elif args.out and args.format not in ("sqlite", "parquet"):
         out_stream.close()
 
     audit_path = args.audit or "audit.json"

@@ -55,8 +55,8 @@ def _flatten(obj: dict, prefix: str = "") -> dict:
 class _Aligner:
     """Align dict records to the first record's keys, or quarantine."""
 
-    def __init__(self):
-        self.header = None
+    def __init__(self, header=None):
+        self.header = list(header) if header else None
 
     def feed(self, obj, line_number, original):
         if not isinstance(obj, dict):
@@ -80,7 +80,35 @@ class _Aligner:
                 line_number, None)
 
 
-def jsonl_records(text_stream):
+def jsonl_records(text_stream, schema="first"):
+    if schema == "union":
+        buffered = []
+        header = []
+        for line_number, line in enumerate(text_stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError as exc:
+                buffered.append((None, line_number,
+                                 ("MALFORMED_JSON",
+                                  f"line does not parse: {exc}",
+                                  line.strip()[:200])))
+                continue
+            buffered.append((obj, line_number, None))
+            if isinstance(obj, dict):
+                for key in _flatten(obj):
+                    if key not in header:
+                        header.append(key)
+        aligner = _Aligner(header=header)
+        yield (header, 1, "HEADER")
+        for obj, line_number, quarantine in buffered:
+            if quarantine is not None:
+                yield (None, line_number, quarantine)
+            else:
+                yield aligner.feed(obj, line_number,
+                                   json.dumps(obj)[:200])
+        return
     aligner = _Aligner()
     for line_number, line in enumerate(text_stream, start=1):
         if not line.strip():
@@ -99,25 +127,80 @@ def jsonl_records(text_stream):
             yield aligner.feed(obj, line_number, line.strip()[:200])
 
 
-def json_array_records(binary_stream, encoding):
-    text = binary_stream.read().decode(encoding, errors="replace")
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        yield (None, 1, ("MALFORMED_JSON",
-                         f"document does not parse: {exc}", text[:200]))
-        return
-    if not isinstance(data, list):
-        yield (None, 1, ("NOT_AN_ARRAY",
-                         "JSON document is not an array of objects",
-                         text[:200]))
-        return
+def _stream_json_array(binary_stream, encoding):
+    """Yield objects from a top-level JSON array without loading it."""
+    decoder = json.JSONDecoder()
+    buffer = ""
+    position = 0
+    started = False
+    finished = False
+    while not finished:
+        chunk = binary_stream.read(65536)
+        if chunk:
+            buffer += chunk.decode(encoding, errors="replace")
+        while True:
+            while position < len(buffer) and \
+                    buffer[position] in " \t\r\n,":
+                position += 1
+            if position >= len(buffer):
+                break
+            char = buffer[position]
+            if not started:
+                if char != "[":
+                    raise ValueError(
+                        "JSON document is not an array of objects")
+                started = True
+                position += 1
+                continue
+            if char == "]":
+                finished = True
+                position += 1
+                break
+            try:
+                obj, end = decoder.raw_decode(buffer, position)
+            except json.JSONDecodeError:
+                if not chunk:
+                    raise
+                break  # need more data
+            position = end
+            yield obj
+        if not chunk:
+            if not started:
+                raise ValueError("empty JSON document")
+            if not finished:
+                raise ValueError("JSON array is truncated")
+            break
+        if position > 1_000_000:
+            buffer = buffer[position:]
+            position = 0
+
+
+def json_array_records(binary_stream, encoding, schema="first"):
     aligner = _Aligner()
-    for index, obj in enumerate(data, start=1):
-        result = aligner.feed(obj, index, json.dumps(obj)[:200])
-        yield result
-        if result[2] == "HEADER":
-            yield aligner.feed(obj, index, json.dumps(obj)[:200])
+    index = 0
+    try:
+        objects = _stream_json_array(binary_stream, encoding)
+        if schema == "union":
+            buffered = list(objects)
+            header = []
+            for obj in buffered:
+                if isinstance(obj, dict):
+                    for key in _flatten(obj):
+                        if key not in header:
+                            header.append(key)
+            aligner = _Aligner(header=header)
+            yield (header, 1, "HEADER")
+            objects = iter(buffered)
+        for obj in objects:
+            index += 1
+            result = aligner.feed(obj, index, json.dumps(obj)[:200])
+            yield result
+            if result[2] == "HEADER":
+                yield aligner.feed(obj, index, json.dumps(obj)[:200])
+    except (ValueError, json.JSONDecodeError) as exc:
+        yield (None, max(index, 1),
+               ("MALFORMED_JSON", f"document does not parse: {exc}",
+                ""))
 
 
 def xml_records(binary_stream):

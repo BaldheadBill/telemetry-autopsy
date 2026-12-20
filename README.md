@@ -31,7 +31,7 @@ python3 -m telemetry_autopsy examples/hostile_export.csv \
     --out clean.jsonl --audit audit.json --html-report report.html
 ```
 
-A plant profile (JSON or TOML, see `examples/plant_profile.json`) carries
+A plant profile (JSON, TOML, or YAML, see `examples/plant_profile.json`) carries
 the explicit per-site decisions: timezone, locale, delimiter, sentinels,
 timestamp column, column mapping and declared units, physical ranges,
 rate-of-change limits, sensor calibration, expected sample interval, and
@@ -42,7 +42,7 @@ Input formats: delimited text, JSON Lines, JSON array, and XML, detected
 from extension and content or forced with `--input-format`. Nested JSON
 objects flatten by dotted key; a record carrying fields the first record
 did not declare quarantines as schema drift (`EXTRA_FIELDS`) instead of
-dropping data silently. Output formats: JSON Lines, CSV, and SQLite
+dropping data silently. Output formats: JSON Lines, CSV, SQLite, and Parquet
 (`--format sqlite --out clean.db`). With `--state state.db`, reprocessing
 the same export is idempotent: identical clean rows quarantine as
 `DUPLICATE_ALREADY_PROCESSED` instead of duplicating downstream.
@@ -107,7 +107,7 @@ conversion. The 3 quarantined rows are the ambiguous date `03/04/2026`,
 the daylight-saving fold `2026-11-01 01:30:00` in New York (that wall
 time happened twice), and the ragged row with an extra field. Expected
 outputs are committed at `examples/clean.jsonl` and `examples/audit.json`,
-and a walkthrough video is at `examples/demo.mp4`.
+and a walkthrough video is linked from the submission.
 
 Clean output is JSON Lines by default, or CSV with `--format csv`. CSV
 output escapes spreadsheet formula injection: a status cell reading
@@ -122,7 +122,7 @@ One command, no test framework to install:
 python3 -m unittest discover -s tests
 ```
 
-119 tests cover the edge cases named below, plus 2 invariants that matter
+134 tests cover the edge cases named below, plus 2 invariants that matter
 more than any single case: mutated-garbage and random-byte inputs never
 crash and always reconcile, and the clean CSV output re-ingests to a
 byte-identical file.
@@ -229,26 +229,38 @@ File and row structure:
 
 ## Known limitations, stated plainly
 
-- No natural-language dates, and no YAML profiles yet (JSON and TOML
-  only). JSON array input loads the whole document; JSON Lines, XML,
-  and delimited input stream.
-- The first structured record declares the schema. Later records with
-  extra fields quarantine; fields missing from the first record cannot
-  appear later without a profile change.
+- Plain-language dates are accepted (`Dec 19, 2026 4:00 PM`,
+  `19 December 2026 at 16:00`, weekday names cross-checked against
+  the date), but the refusals stay: no year quarantines as
+  `MISSING_YEAR`, a wrong weekday as `WEEKDAY_MISMATCH`, timezone
+  abbreviations like EST as `AMBIGUOUS_TIMEZONE_ABBREV`, and relative
+  dates (`yesterday`) need a profile `reference_date` so they never
+  resolve against whenever the tool happens to run.
+- Profiles are JSON, TOML, or YAML. The YAML parser covers the
+  subset profiles use (nested maps, block and flow lists, scalars);
+  anchors, tags, and multiline strings are a loud error, not a
+  silent misread.
+- Structured input streams, including JSON arrays. The first record
+  declares the schema by default and later extra fields quarantine
+  as schema drift; a profile `schema: union` buffers the input and
+  keeps every field instead, trading memory for completeness.
 - A legitimately occurring U+FFFD replacement character nulls its
   cell, the same as undecodable bytes, with raw bytes preserved.
-- No Parquet output yet, and no Sparkplug templates or metric
-  properties. Birth, data, death, aliases, device topics, and rebirth
-  are implemented and broker-tested.
-- Named timezones use the system tz database through `zoneinfo`. On a
-  Windows machine without tz data, `--timezone America/New_York` fails
-  with a clear error; `--timezone UTC` always works.
-- In-memory duplicate detection remembers every distinct timestamp;
-  `--state` moves processed-row hashes to SQLite, but timestamp
-  duplicate detection within one run is still in memory.
-- Flatline and out-of-order detection flag data; they do not judge it.
-  Deciding whether a stuck sensor invalidates a shift is a human call,
-  and the audit gives that human the evidence.
+- Parquet output is a minimal writer: flat schema, PLAIN encoding,
+  no compression, one row group, verified by reading it back with
+  pyarrow (`tests/battle_parquet.py`). Sparkplug birth carries
+  engUnit and Quality metric properties, and `--mqtt-template`
+  declares a TelemetryRow template with instance data.
+- Named timezones use the system tz database through `zoneinfo`. On
+  a Windows machine without tz data, `--timezone America/New_York`
+  fails with a clear error; `--timezone UTC` and fixed offsets like
+  `--timezone UTC-05:00` always work.
+- With `--state`, duplicate-timestamp detection is disk-backed in
+  SQLite and persists across runs; without it, it is in memory for
+  the run.
+- Flatline and out-of-order detection flag data; they do not judge
+  it. Deciding whether a stuck sensor invalidates a shift is a
+  human call, and the audit gives that human the evidence.
 
 ## Build notes
 
