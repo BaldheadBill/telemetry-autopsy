@@ -47,6 +47,29 @@ dropping data silently. Output formats: JSON Lines, CSV, and SQLite
 the same export is idempotent: identical clean rows quarantine as
 `DUPLICATE_ALREADY_PROCESSED` instead of duplicating downstream.
 
+Quarantine adjudication closes the human loop. Run once with
+`--decisions-template decisions.json` to get a review entry for every
+quarantine and nulled cell (see `examples/decisions_template.json`), fill
+in an action for entries a human has reviewed, then rerun with
+`--decisions decisions.json`. Actions include
+`accept_with_locale:en-US`, `accept_with_timezone:<IANA name>`,
+`accept_timestamp:<ISO 8601>`, `accept_value:<number>`, and
+`confirm_quarantine`. A decision only applies when row, code, column,
+and original text all match, so a changed input cannot inherit a
+decision made about different data; unmatched decisions report as
+`DECISION_NOT_APPLIED`, and applied ones are counted in the audit.
+
+MQTT output publishes clean rows, quarantine findings, and a retained
+audit summary: `--mqtt-host broker --mqtt-prefix plant/line3` for JSON
+topics, or `--mqtt-mode sparkplug --mqtt-group Plant --mqtt-node line3`
+for Sparkplug B NBIRTH/NDATA with an NDEATH last will. The client is a
+minimal MQTT 3.1.1 publisher written on the standard library, with
+optional TLS; credentials come from the `MQTT_USERNAME` and
+`MQTT_PASSWORD` environment variables, never from arguments or
+profiles. It is tested against a fake broker speaking the wire protocol
+in the test suite; it has not yet been run against a production broker
+or Litmus Edge, and that limitation is stated plainly.
+
 Output on the bundled hostile export (semicolon-delimited, decimal commas,
 epoch milliseconds, a DST fold, an ambiguous date, a sentinel, a formula
 injection attempt, and a ragged row):
@@ -79,7 +102,7 @@ One command, no test framework to install:
 python3 -m unittest discover -s tests
 ```
 
-102 tests cover the edge cases named below, plus 2 invariants that matter
+112 tests cover the edge cases named below, plus 2 invariants that matter
 more than any single case: mutated-garbage and random-byte inputs never
 crash and always reconcile, and the clean CSV output re-ingests to a
 byte-identical file.
@@ -194,9 +217,11 @@ File and row structure:
   appear later without a profile change.
 - A legitimately occurring U+FFFD replacement character nulls its
   cell, the same as undecodable bytes, with raw bytes preserved.
-- No Parquet or MQTT/Sparkplug B output yet, and the HTML report is
-  read-only: quarantine adjudication decisions still go back into the
-  profile by hand. Both are Phase B in ROADMAP.md.
+- No Parquet output yet. MQTT and Sparkplug B output are implemented
+  and wire-tested locally against a fake broker, not yet against a
+  production broker or Litmus Edge. Sparkplug support is node birth,
+  data, and death will only: no device birth, aliases, templates, or
+  rebirth handling yet.
 - Named timezones use the system tz database through `zoneinfo`. On a
   Windows machine without tz data, `--timezone America/New_York` fails
   with a clear error; `--timezone UTC` always works.

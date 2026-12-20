@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 
 from .engine import DELIMITERS, Options, process
+from .adjudication import DecisionError, load_decisions, write_template
+from .mqtt_out import MqttError, MqttPublisher, MqttSink, sparkplug_payload
 from .profiles import ProfileError, load_profile
 from .report import write_html_report
 
@@ -73,6 +75,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--html-report",
                         help="also write a self-contained HTML audit "
                              "report to this path")
+    parser.add_argument("--decisions",
+                        help="adjudication decisions JSON from a human "
+                             "review of quarantined rows")
+    parser.add_argument("--decisions-template",
+                        help="write a decisions template for this "
+                             "run's quarantines to this path")
+    parser.add_argument("--mqtt-host",
+                        help="publish clean rows, quarantines, and the "
+                             "audit summary to this MQTT broker")
+    parser.add_argument("--mqtt-port", type=int, default=1883)
+    parser.add_argument("--mqtt-prefix", default="telemetry-autopsy",
+                        help="topic prefix for JSON MQTT mode")
+    parser.add_argument("--mqtt-mode", choices=("json", "sparkplug"),
+                        default="json",
+                        help="json topics, or Sparkplug B NBIRTH/NDATA")
+    parser.add_argument("--mqtt-tls", action="store_true",
+                        help="wrap the MQTT connection in TLS")
+    parser.add_argument("--mqtt-group", default="TelemetryAutopsy",
+                        help="Sparkplug B group id")
+    parser.add_argument("--mqtt-node", default="autopsy",
+                        help="Sparkplug B edge node id")
     parser.add_argument("--state",
                         help="SQLite state file for idempotent "
                              "reprocessing across runs")
@@ -135,6 +158,12 @@ def main(argv=None) -> int:
         input_format=args.input_format or profile.get("input_format"),
         state_path=args.state,
     )
+    if args.decisions:
+        try:
+            options.decisions = load_decisions(args.decisions)
+        except DecisionError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     input_path = Path(args.input)
     try:
@@ -185,8 +214,42 @@ def main(argv=None) -> int:
                 {key: "" if value is None else _escape_formula(value)
                  for key, value in row.items()})
 
-    with binary:
-        audit = process(binary, input_path.name, options, sink)
+    mqtt_sink = None
+    publisher = None
+    if args.mqtt_host:
+        will_topic = will_payload = None
+        if args.mqtt_mode == "sparkplug":
+            will_topic = (f"spBv1.0/{args.mqtt_group}/NDEATH/"
+                          f"{args.mqtt_node}")
+            will_payload = sparkplug_payload(
+                {"timestamp": "1970-01-01T00:00:00Z"}, 0, bd_seq=0)
+        publisher = MqttPublisher(
+            args.mqtt_host, port=args.mqtt_port, use_tls=args.mqtt_tls,
+            will_topic=will_topic, will_payload=will_payload)
+        try:
+            publisher.connect()
+        except (MqttError, OSError) as exc:
+            print(f"error: cannot connect to MQTT broker "
+                  f"{args.mqtt_host}:{args.mqtt_port}: {exc}",
+                  file=sys.stderr)
+            return 2
+        mqtt_sink = MqttSink(publisher, args.mqtt_prefix,
+                             mode=args.mqtt_mode,
+                             group=args.mqtt_group, node=args.mqtt_node)
+        options.on_quarantine = mqtt_sink.quarantine
+        file_sink = sink
+
+        def sink(row, _file_sink=file_sink):
+            _file_sink(row)
+            mqtt_sink.clean_row(row)
+    try:
+        with binary:
+            audit = process(binary, input_path.name, options, sink)
+    except (MqttError, OSError) as exc:
+        print(f"error: MQTT publish failed: {exc}", file=sys.stderr)
+        if publisher is not None:
+            publisher.close()
+        return 2
     if sqlite_db is not None:
         sqlite_db.commit()
         sqlite_db.close()
@@ -200,6 +263,15 @@ def main(argv=None) -> int:
         encoding="utf-8")
     if args.html_report:
         write_html_report(audit_dict, args.html_report)
+    if args.decisions_template:
+        count = write_template(audit_dict, args.decisions_template)
+        print(f"decisions template: {args.decisions_template} "
+              f"({count} entries)", file=sys.stderr)
+    if mqtt_sink is not None:
+        try:
+            mqtt_sink.audit_summary(audit_dict)
+        finally:
+            publisher.close()
 
     counts = audit.counts
     summary_target = sys.stderr if not args.out else sys.stdout

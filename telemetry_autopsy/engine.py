@@ -18,12 +18,13 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 
+from .adjudication import find_decision
 from .formats import detect_format, json_array_records, jsonl_records, xml_records
 from .timestamps import Quarantine, format_utc, parse_timestamp
 from .values import canonical_column_name, canonical_unit, parse_cell, \
     split_header_unit
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_COLUMNS = 512
 MAX_FIELD_BYTES = 1_000_000
 MAX_STORED_FINDINGS = 10_000
@@ -55,6 +56,8 @@ class Options:
     excel_date_system: int | None = None
     input_format: str | None = None   # delimited, jsonl, json, xml
     state_path: str | None = None
+    decisions: list = field(default_factory=list)
+    on_quarantine: object = None      # callable(finding dict) or None
 
 
 @dataclass
@@ -68,6 +71,7 @@ class Audit:
     findings: list = field(default_factory=list)
     findings_truncated: int = 0
     fatal: str | None = None
+    on_quarantine: object = None
 
     def record(self, code, severity, detail, row=None, line=None,
                column=None, original=None):
@@ -95,6 +99,8 @@ class Audit:
             else:
                 finding["original"] = text
         self.findings.append(finding)
+        if severity == "quarantine" and self.on_quarantine is not None:
+            self.on_quarantine(dict(finding))
 
     def to_dict(self, options: Options) -> dict:
         counts = {key: self.counts.get(key, 0) for key in (
@@ -208,6 +214,8 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
     Never raises on hostile input; fatal problems land in ``audit.fatal``.
     """
     audit = Audit(input_name=input_name)
+    audit.on_quarantine = options.on_quarantine
+    matched_decisions = set()
     buffered = io.BufferedReader(binary_stream) \
         if not isinstance(binary_stream, io.BufferedReader) else binary_stream
     sample = buffered.peek(65536)[:65536]
@@ -396,11 +404,48 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                     tz=options.timezone,
                     excel_date_system=options.excel_date_system)
             except Quarantine as exc:
-                audit.counts["quarantined"] += 1
-                audit.record(exc.code, "quarantine", exc.detail,
-                             row=row_number, line=line_number,
-                             column="timestamp", original=raw_timestamp)
-                continue
+                decision = find_decision(
+                    options.decisions, row_number, exc.code,
+                    "timestamp", raw_timestamp)
+                instant = None
+                if decision is not None:
+                    matched_decisions.add(id(decision))
+                    action = decision["action"]
+                    try:
+                        if action.startswith("accept_with_locale:"):
+                            instant, ts_repairs = parse_timestamp(
+                                raw_timestamp,
+                                locale=action.split(":", 1)[1],
+                                tz=options.timezone,
+                                excel_date_system=
+                                options.excel_date_system)
+                        elif action.startswith("accept_with_timezone:"):
+                            from zoneinfo import ZoneInfo
+                            instant, ts_repairs = parse_timestamp(
+                                raw_timestamp, locale=options.locale,
+                                tz=ZoneInfo(action.split(":", 1)[1]),
+                                excel_date_system=
+                                options.excel_date_system)
+                        elif action.startswith("accept_timestamp:"):
+                            instant, ts_repairs = parse_timestamp(
+                                action.split(":", 1)[1],
+                                tz=options.timezone)
+                        if instant is not None:
+                            ts_repairs = list(ts_repairs) + [
+                                "ADJUDICATED_TIMESTAMP"]
+                            audit.counts["adjudications_applied"] += 1
+                    except Exception:
+                        instant = None
+                    if instant is None and \
+                            action == "confirm_quarantine":
+                        audit.counts["adjudications_applied"] += 1
+                if instant is None:
+                    audit.counts["quarantined"] += 1
+                    audit.record(exc.code, "quarantine", exc.detail,
+                                 row=row_number, line=line_number,
+                                 column="timestamp",
+                                 original=raw_timestamp)
+                    continue
             for code in ts_repairs:
                 repaired = True
                 audit.record(code, "repair",
@@ -455,6 +500,31 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                     cell = parse_cell(record[index], column_unit=unit,
                                       locale=options.locale,
                                       sentinels=options.sentinels)
+                if cell.value is None and cell.findings:
+                    for code, _severity, _detail in cell.findings:
+                        decision = find_decision(
+                            options.decisions, row_number, code, name,
+                            record[index])
+                        if decision is None:
+                            continue
+                        matched_decisions.add(id(decision))
+                        action = decision["action"]
+                        if action.startswith("accept_value:"):
+                            try:
+                                cell.value = float(
+                                    action.split(":", 1)[1])
+                                cell.repaired = True
+                                cell.findings.append((
+                                    "ADJUDICATED_VALUE", "repair",
+                                    "human adjudication supplied "
+                                    f"{cell.value} for {name}"))
+                                audit.counts[
+                                    "adjudications_applied"] += 1
+                            except ValueError:
+                                pass
+                        elif action == "confirm_quarantine":
+                            audit.counts["adjudications_applied"] += 1
+                        break
                 calibration = options.calibrations.get(name)
                 if calibration and isinstance(cell.value, (int, float)):
                     scale = calibration.get("scale", 1)
@@ -553,6 +623,14 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
         if state_db is not None:
             state_db.close()
 
+    for decision in options.decisions:
+        if id(decision) not in matched_decisions:
+            audit.record(
+                "DECISION_NOT_APPLIED", "flag",
+                f"adjudication decision for row "
+                f"{decision.get('row')} code {decision.get('code')} "
+                "matched nothing in this input; the file may have "
+                "changed since review")
     if header is None and audit.fatal is None:
         if audit.counts["blank_lines"] or audit.counts["comment_lines"]:
             audit.fatal = ("NO_HEADER: input contains no header row")

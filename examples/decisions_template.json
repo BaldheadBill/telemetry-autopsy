@@ -1,0 +1,50 @@
+{
+  "instructions": "Fill in action for entries a human has reviewed, then rerun with --decisions this-file. Actions: accept_with_locale:en-US, accept_with_locale:en-GB, accept_with_timezone:<IANA name>, accept_timestamp:<ISO 8601>, accept_value:<number>, confirm_quarantine. Entries left with action null are ignored.",
+  "decisions": [
+    {
+      "row": 4,
+      "code": "AMBIGUOUS_DATE",
+      "column": "timestamp",
+      "original": "03/04/2026 06:00",
+      "detail": "'03/04/2026 06:00' could be day-first or month-first and no --locale was given",
+      "action": null,
+      "note": ""
+    },
+    {
+      "row": 5,
+      "code": "AMBIGUOUS_LOCAL_TIME",
+      "column": "timestamp",
+      "original": "2026-11-01 01:30:00",
+      "detail": "'2026-11-01 01:30:00' occurs twice in America/New_York during the daylight-saving fold",
+      "action": null,
+      "note": ""
+    },
+    {
+      "row": 6,
+      "code": "SENTINEL_VALUE",
+      "column": "temp_degc",
+      "original": "9999",
+      "detail": "'9999' equals a declared --sentinel value; cell nulled",
+      "action": null,
+      "note": ""
+    },
+    {
+      "row": 8,
+      "code": "DIMENSION_MISMATCH",
+      "column": "pressure_kpa",
+      "original": "2.5 mm/s",
+      "detail": "'2.5 mm/s' is velocity but the column is pressure; cell nulled",
+      "action": null,
+      "note": ""
+    },
+    {
+      "row": 11,
+      "code": "RAGGED_ROW_EXTRA_FIELDS",
+      "column": null,
+      "original": "2026-12-19T04:35:00Z;0.15;76;15.0;RUNNING;ragged row;EXTRA FIELD",
+      "detail": "row has 7 fields for 6 columns; extra values cannot be mapped without guessing",
+      "action": null,
+      "note": ""
+    }
+  ]
+}

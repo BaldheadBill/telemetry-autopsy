@@ -35,7 +35,7 @@ adds usefulness fastest without breaking the never-guess rule.
    bearing at 900 degC, vibration jumping 100x in one sample) without
    deleting them.
 
-## Phase B: make it operational (partly built: HTML report, SQLite output and state; adjudication UI, Parquet, and MQTT still ahead)
+## Phase B: make it operational (built in v0.3.0 except Parquet, CMMS webhook, hash-chained ledger, and packaging; MQTT/Sparkplug wire-tested locally, not yet against a production broker)
 
 6. **Quarantine adjudication.** An HTML report where a human reviews
    quarantined rows and records a decision. The decision becomes a
