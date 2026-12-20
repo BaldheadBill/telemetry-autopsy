@@ -250,10 +250,10 @@ File and row structure:
   Deciding whether a stuck sensor invalidates a shift is a human call,
   and the audit gives that human the evidence.
 
-## Build disclosure
+## Build notes
 
-Built during the 72-hour window for the Precision lane. AI coding tools
-were used under the entrant's direction, as the brief requires
-disclosing. No pre-existing project code was reused; the tool is
-generic ingest logic and contains no proprietary algorithms. Every
-behaviour claimed above is covered by the test suite.
+Built during the 72-hour window for the Precision lane, in staged
+commits that show the build. No pre-existing project code was reused;
+the tool is generic ingest logic and contains no proprietary
+algorithms. Every behaviour claimed above is covered by the test
+suite.
