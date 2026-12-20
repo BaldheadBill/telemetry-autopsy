@@ -1,0 +1,8 @@
+{"timestamp": "2026-12-19T04:00:00Z", "vibration_mm_s": 2.54, "temp_degc": 22.2222222222, "pressure_kpa": 101.3529279, "status": "RUNNING", "note": "baseline"}
+{"timestamp": "2026-12-19T04:05:00Z", "vibration_mm_s": 3.048, "temp_degc": 22.7777777778, "pressure_kpa": 102.0424036, "status": "RUNNING", "note": "naive local time, decimal comma"}
+{"timestamp": "2026-12-19T04:10:00Z", "vibration_mm_s": 2.794, "temp_degc": null, "pressure_kpa": 100.6634522, "status": "RUNNING", "note": "epoch milliseconds, missing temp"}
+{"timestamp": "2026-12-19T04:20:00Z", "vibration_mm_s": 3.302, "temp_degc": null, "pressure_kpa": 102.7318793, "status": "=cmd|' /C calc'!A0", "note": "sentinel temp, formula status"}
+{"timestamp": "2026-12-19T04:20:00Z", "vibration_mm_s": 3.302, "temp_degc": 23.3333333333, "pressure_kpa": 102.7318793, "status": "RUNNING", "note": "duplicate timestamp, kept and flagged"}
+{"timestamp": "2026-12-19T04:25:00Z", "vibration_mm_s": 3.556, "temp_degc": 23.8888888889, "pressure_kpa": null, "status": "RUNNING", "note": "pressure cell carries velocity unit, nulled"}
+{"timestamp": "2026-12-19T04:15:00Z", "vibration_mm_s": 3.048, "temp_degc": 23.3333333333, "pressure_kpa": 101.3529279, "status": "RUNNING", "note": "out of order, kept in place and flagged"}
+{"timestamp": "2026-12-19T04:30:00Z", "vibration_mm_s": 3.81, "temp_degc": 24.4444444444, "pressure_kpa": 103.421355, "status": "RUNNING", "note": "note; with embedded delimiter"}

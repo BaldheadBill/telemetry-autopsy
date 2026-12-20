@@ -1,5 +1,5 @@
 __pycache__/
 *.pyc
-clean.jsonl
-clean.csv
-audit.json
+/clean.jsonl
+/clean.csv
+/audit.json

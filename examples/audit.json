@@ -1,0 +1,373 @@
+{
+  "tool": "telemetry-autopsy",
+  "version": "0.1.0",
+  "input": "hostile_export.csv",
+  "encoding": "utf-8",
+  "delimiter": ";",
+  "options": {
+    "locale": null,
+    "timezone": "America/New_York",
+    "sentinels": [
+      9999.0
+    ],
+    "skip_rows": 0
+  },
+  "columns": [
+    {
+      "name": "timestamp",
+      "source_header": "timestamp",
+      "declared_unit": null,
+      "canonical_unit": null
+    },
+    {
+      "name": "vibration_mm_s",
+      "source_header": "vibration (in/s)",
+      "declared_unit": "in/s",
+      "canonical_unit": "mm/s"
+    },
+    {
+      "name": "temp_degc",
+      "source_header": "temp (degF)",
+      "declared_unit": "degf",
+      "canonical_unit": "degC"
+    },
+    {
+      "name": "pressure_kpa",
+      "source_header": "pressure (psi)",
+      "declared_unit": "psi",
+      "canonical_unit": "kPa"
+    },
+    {
+      "name": "status",
+      "source_header": "status",
+      "declared_unit": null,
+      "canonical_unit": null
+    },
+    {
+      "name": "note",
+      "source_header": "note",
+      "declared_unit": null,
+      "canonical_unit": null
+    }
+  ],
+  "counts": {
+    "data_rows": 11,
+    "accepted": 0,
+    "repaired": 8,
+    "quarantined": 3,
+    "blank_lines": 1,
+    "comment_lines": 1,
+    "preamble_skipped": 0,
+    "cells_nulled": 2
+  },
+  "reconciliation": {
+    "accepted_plus_repaired_plus_quarantined": 11,
+    "data_rows": 11,
+    "holds": true
+  },
+  "reason_counts": {
+    "AMBIGUOUS_DATE": 1,
+    "AMBIGUOUS_LOCAL_TIME": 1,
+    "DECIMAL_COMMA": 1,
+    "DIMENSION_MISMATCH": 1,
+    "DUPLICATE_TIMESTAMP": 1,
+    "EPOCH_MS_CONVERTED": 1,
+    "MISSING_VALUE": 1,
+    "OUT_OF_ORDER_TIMESTAMP": 1,
+    "RAGGED_ROW_EXTRA_FIELDS": 1,
+    "SENTINEL_VALUE": 1,
+    "TIMEZONE_APPLIED": 1,
+    "UNIT_CONVERTED": 21
+  },
+  "findings": [
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0.10' converted from in/s to mm/s",
+      "row": 1,
+      "line": 3,
+      "column": "vibration_mm_s",
+      "original": "0.10"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'72' converted from degf to degC",
+      "row": 1,
+      "line": 3,
+      "column": "temp_degc",
+      "original": "72"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'14.7' converted from psi to kPa",
+      "row": 1,
+      "line": 3,
+      "column": "pressure_kpa",
+      "original": "14.7"
+    },
+    {
+      "code": "TIMEZONE_APPLIED",
+      "severity": "repair",
+      "detail": "timestamp '2026-12-18 23:05:00' normalized to 2026-12-19T04:05:00Z",
+      "row": 2,
+      "line": 4,
+      "column": "timestamp",
+      "original": "2026-12-18 23:05:00"
+    },
+    {
+      "code": "DECIMAL_COMMA",
+      "severity": "repair",
+      "detail": "'0,12' normalized to 0.12",
+      "row": 2,
+      "line": 4,
+      "column": "vibration_mm_s",
+      "original": "0,12"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0,12' converted from in/s to mm/s",
+      "row": 2,
+      "line": 4,
+      "column": "vibration_mm_s",
+      "original": "0,12"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'73' converted from degf to degC",
+      "row": 2,
+      "line": 4,
+      "column": "temp_degc",
+      "original": "73"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'14.8' converted from psi to kPa",
+      "row": 2,
+      "line": 4,
+      "column": "pressure_kpa",
+      "original": "14.8"
+    },
+    {
+      "code": "EPOCH_MS_CONVERTED",
+      "severity": "repair",
+      "detail": "timestamp '1797653400000' normalized to 2026-12-19T04:10:00Z",
+      "row": 3,
+      "line": 5,
+      "column": "timestamp",
+      "original": "1797653400000"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0.11' converted from in/s to mm/s",
+      "row": 3,
+      "line": 5,
+      "column": "vibration_mm_s",
+      "original": "0.11"
+    },
+    {
+      "code": "MISSING_VALUE",
+      "severity": "flag",
+      "detail": "'NA' is a missing-data token",
+      "row": 3,
+      "line": 5,
+      "column": "temp_degc",
+      "original": "NA"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'14.6' converted from psi to kPa",
+      "row": 3,
+      "line": 5,
+      "column": "pressure_kpa",
+      "original": "14.6"
+    },
+    {
+      "code": "AMBIGUOUS_DATE",
+      "severity": "quarantine",
+      "detail": "'03/04/2026 06:00' could be day-first or month-first and no --locale was given",
+      "row": 4,
+      "line": 7,
+      "column": "timestamp",
+      "original": "03/04/2026 06:00"
+    },
+    {
+      "code": "AMBIGUOUS_LOCAL_TIME",
+      "severity": "quarantine",
+      "detail": "'2026-11-01 01:30:00' occurs twice in America/New_York during the daylight-saving fold",
+      "row": 5,
+      "line": 8,
+      "column": "timestamp",
+      "original": "2026-11-01 01:30:00"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0.13' converted from in/s to mm/s",
+      "row": 6,
+      "line": 9,
+      "column": "vibration_mm_s",
+      "original": "0.13"
+    },
+    {
+      "code": "SENTINEL_VALUE",
+      "severity": "repair",
+      "detail": "'9999' equals a declared --sentinel value; cell nulled",
+      "row": 6,
+      "line": 9,
+      "column": "temp_degc",
+      "original": "9999"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'14.9' converted from psi to kPa",
+      "row": 6,
+      "line": 9,
+      "column": "pressure_kpa",
+      "original": "14.9"
+    },
+    {
+      "code": "DUPLICATE_TIMESTAMP",
+      "severity": "flag",
+      "detail": "timestamp 2026-12-19T04:20:00Z already appeared; row kept, never dropped",
+      "row": 7,
+      "line": 10,
+      "column": "timestamp",
+      "original": "2026-12-19T04:20:00Z"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0.13' converted from in/s to mm/s",
+      "row": 7,
+      "line": 10,
+      "column": "vibration_mm_s",
+      "original": "0.13"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'74' converted from degf to degC",
+      "row": 7,
+      "line": 10,
+      "column": "temp_degc",
+      "original": "74"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'14.9' converted from psi to kPa",
+      "row": 7,
+      "line": 10,
+      "column": "pressure_kpa",
+      "original": "14.9"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0.14' converted from in/s to mm/s",
+      "row": 8,
+      "line": 11,
+      "column": "vibration_mm_s",
+      "original": "0.14"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'75' converted from degf to degC",
+      "row": 8,
+      "line": 11,
+      "column": "temp_degc",
+      "original": "75"
+    },
+    {
+      "code": "DIMENSION_MISMATCH",
+      "severity": "repair",
+      "detail": "'2.5 mm/s' is velocity but the column is pressure; cell nulled",
+      "row": 8,
+      "line": 11,
+      "column": "pressure_kpa",
+      "original": "2.5 mm/s"
+    },
+    {
+      "code": "OUT_OF_ORDER_TIMESTAMP",
+      "severity": "flag",
+      "detail": "timestamp 2026-12-19T04:15:00Z is earlier than the previous row; order preserved, never sorted silently",
+      "row": 9,
+      "line": 12,
+      "column": "timestamp",
+      "original": "2026-12-19T04:15:00Z"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0.12' converted from in/s to mm/s",
+      "row": 9,
+      "line": 12,
+      "column": "vibration_mm_s",
+      "original": "0.12"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'74' converted from degf to degC",
+      "row": 9,
+      "line": 12,
+      "column": "temp_degc",
+      "original": "74"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'14.7' converted from psi to kPa",
+      "row": 9,
+      "line": 12,
+      "column": "pressure_kpa",
+      "original": "14.7"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'0.15' converted from in/s to mm/s",
+      "row": 10,
+      "line": 13,
+      "column": "vibration_mm_s",
+      "original": "0.15"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'76' converted from degf to degC",
+      "row": 10,
+      "line": 13,
+      "column": "temp_degc",
+      "original": "76"
+    },
+    {
+      "code": "UNIT_CONVERTED",
+      "severity": "repair",
+      "detail": "'15.0' converted from psi to kPa",
+      "row": 10,
+      "line": 13,
+      "column": "pressure_kpa",
+      "original": "15.0"
+    },
+    {
+      "code": "RAGGED_ROW_EXTRA_FIELDS",
+      "severity": "quarantine",
+      "detail": "row has 7 fields for 6 columns; extra values cannot be mapped without guessing",
+      "row": 11,
+      "line": 14,
+      "original": "2026-12-19T04:35:00Z;0.15;76;15.0;RUNNING;ragged row;EXTRA FIELD"
+    }
+  ],
+  "findings_truncated": 0,
+  "fatal": null
+}

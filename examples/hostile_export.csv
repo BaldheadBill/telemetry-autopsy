@@ -1,0 +1,14 @@
+# HistorianX export, Line 3 compressor, pulled by hand after the night shift
+timestamp;vibration (in/s);temp (degF);pressure (psi);status;note
+2026-12-19T04:00:00Z;0.10;72;14.7;RUNNING;baseline
+2026-12-18 23:05:00;0,12;73;14.8;RUNNING;naive local time, decimal comma
+1797653400000;0.11;NA;14.6;RUNNING;epoch milliseconds, missing temp
+
+03/04/2026 06:00;0.11;71;14.7;RUNNING;ambiguous date, quarantined
+2026-11-01 01:30:00;0.09;70;14.5;RUNNING;DST fold, quarantined
+2026-12-19T04:20:00Z;0.13;9999;14.9;=cmd|' /C calc'!A0;sentinel temp, formula status
+2026-12-19T04:20:00Z;0.13;74;14.9;RUNNING;duplicate timestamp, kept and flagged
+2026-12-19T04:25:00Z;0.14;75;2.5 mm/s;RUNNING;pressure cell carries velocity unit, nulled
+2026-12-19T04:15:00Z;0.12;74;14.7;RUNNING;out of order, kept in place and flagged
+2026-12-19T04:30:00Z;0.15;76;15.0;RUNNING;"note; with embedded delimiter"
+2026-12-19T04:35:00Z;0.15;76;15.0;RUNNING;ragged row;EXTRA FIELD

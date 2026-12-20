@@ -1,0 +1,185 @@
+# Telemetry Autopsy
+
+**Code Olympics Winter Championship 2026, Precision discipline.**
+
+Plant telemetry exports lie by omission. A historian dump mixes timezones,
+decimal commas, sentinel values, and units, and most cleaning tools quietly
+coerce, drop, or guess their way through it. The result looks clean and
+cannot be trusted.
+
+Telemetry Autopsy refuses to guess. Every data row lands in exactly 1 of
+3 buckets, and the audit file proves the arithmetic:
+
+- **Accepted**: kept unchanged.
+- **Repaired**: kept, with every transformation named by a rule code and
+  the original value preserved in the audit.
+- **Quarantined**: kept out of the clean output, with a reason code
+  explaining why no honest reading exists.
+
+`accepted + repaired + quarantined == data_rows`, for every input. That
+reconciliation is the product. It is a provenance ledger for plant data:
+run it on an export and you learn, in writing, how much of the data can be
+trusted and exactly why the rest cannot.
+
+## Run it
+
+Python 3.9 or newer, standard library only, nothing to install.
+
+```bash
+python3 -m telemetry_autopsy examples/hostile_export.csv \
+    --timezone America/New_York --sentinel 9999 \
+    --out clean.jsonl --audit audit.json
+```
+
+Output on the bundled hostile export (semicolon-delimited, decimal commas,
+epoch milliseconds, a DST fold, an ambiguous date, a sentinel, a formula
+injection attempt, and a ragged row):
+
+```text
+data rows:   11
+accepted:    0
+repaired:    8
+quarantined: 3
+audit:       audit.json
+```
+
+Accepted is 0 because every kept row needed imperial-to-metric unit
+conversion. The 3 quarantined rows are the ambiguous date `03/04/2026`,
+the daylight-saving fold `2026-11-01 01:30:00` in New York (that wall
+time happened twice), and the ragged row with an extra field. Expected
+outputs are committed at `examples/clean.jsonl` and `examples/audit.json`.
+
+Clean output is JSON Lines by default, or CSV with `--format csv`. CSV
+output escapes spreadsheet formula injection: a status cell reading
+`=cmd|' /C calc'!A0` is written as `'=cmd|' /C calc'!A0`, so opening the
+clean file in a spreadsheet cannot execute it.
+
+## Test it
+
+One command, no test framework to install:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+84 tests cover the edge cases named below, plus 2 invariants that matter
+more than any single case: mutated-garbage and random-byte inputs never
+crash and always reconcile, and the clean CSV output re-ingests to a
+byte-identical file.
+
+## What it handles, by named rule
+
+Timestamps (a bad timestamp quarantines the whole row, because telemetry
+without a trustworthy time is not telemetry):
+
+- ISO 8601 with `Z` or numeric offset, converted to UTC
+  (`OFFSET_CONVERTED_TO_UTC`)
+- Naive timestamps only with an explicit `--timezone`
+  (`TIMEZONE_APPLIED`); without one they quarantine as
+  `AMBIGUOUS_TIMEZONE` instead of assuming UTC or local time
+- Daylight-saving gaps (`NONEXISTENT_LOCAL_TIME`) and folds
+  (`AMBIGUOUS_LOCAL_TIME`) detected by round-trip through UTC
+- Slash dates: ambiguous day/month order quarantines as
+  `AMBIGUOUS_DATE` unless `--locale en-US`, `en-GB`, or `de-DE` settles
+  it; a date that contradicts the locale quarantines as
+  `DATE_LOCALE_MISMATCH` and is never swapped to make it fit
+- AM/PM, year-first slash dates, date-only values (midnight only with an
+  explicit timezone), sub-microsecond digits truncated by named rule
+  (`SUBSECOND_TRUNCATED`), leap seconds and February 30 rejected
+- Epoch values by digit count only: 10 digits seconds, 13 milliseconds,
+  16 microseconds, 19 nanoseconds. Any other width quarantines as
+  `AMBIGUOUS_EPOCH`
+
+Measurement cells (a bad cell is nulled and named; 1 bad sensor does not
+kill the other sensors in the row):
+
+- Decimal commas, thousands separators (comma, dot, or space), and the
+  both-separators case where the last one is the decimal point
+- `1,234` with no locale quarantines the cell as `AMBIGUOUS_NUMBER`,
+  because it is 1234 in one convention and 1.234 in another
+- Missing-data tokens (`NA`, `N/A`, `null`, `NaN`, `--`, `*`, `BAD`, and
+  kin) become null with a `MISSING_VALUE` flag
+- Numeric sentinels such as 9999 are nulled only when declared with
+  `--sentinel 9999`. Undeclared, 9999 might be a real RPM, so it is kept
+- Units in the header (`vibration (in/s)`, `temp_degc`) or in the cell
+  (`14.7 psi`), converted to canonical metric: mm/s, degC, kPa, A, V,
+  rpm, percent. A cell whose unit dimension contradicts its column
+  (`2.5 mm/s` in a pressure column) is nulled as `DIMENSION_MISMATCH`;
+  an unknown unit is nulled as `UNKNOWN_UNIT`
+- Underscore numbers, hex, malformed grouping, and overflow to infinity
+  (`1e999`) are nulled as `INVALID_NUMBER` or `NON_FINITE_NUMBER`
+- Genuine text (RUNNING, OPEN) is preserved verbatim
+
+File and row structure:
+
+- Delimiter auto-detection across comma, semicolon, tab, and pipe; a
+  sample that fits 2 delimiters equally well is fatal
+  (`AMBIGUOUS_DELIMITER`) unless `--delimiter` chooses
+- UTF-8, UTF-8 BOM, UTF-16 and UTF-32 BOM (the Excel export), and a
+  Latin-1 fallback that maps every byte and loses nothing
+- NUL bytes or undecodable bytes quarantine their row
+  (`INVALID_ENCODING_OR_NUL`); the rest of the file still processes
+- Quoted fields with embedded delimiters and newlines, duplicate
+  headers renamed with a finding, blank and `#` comment lines counted
+  separately from data rows, `--skip-rows` for export preambles
+- Ragged rows: extra fields quarantine the row (they cannot be mapped
+  without guessing), missing fields null the missing cells
+- Duplicate timestamps, out-of-order timestamps, and 5-row flatlines
+  (possible stuck sensor) are flagged and kept. Nothing is dropped,
+  sorted, or smoothed silently
+
+## Exit codes
+
+- `0`: input processed. Quarantined rows are data, not failure.
+- `2`: fatal problem (empty input, no timestamp column, ambiguous
+  delimiter, unreadable file, a field over the 1 MB limit). The audit
+  file is still written whenever one was requested, and it still
+  reconciles over the rows that were processed.
+
+## Design decisions
+
+- **Refuse, do not guess.** Ambiguity is a finding, not an inconvenience.
+  Every refusal carries a stable reason code a judge, a test, or a
+  downstream tool can assert on.
+- **Deterministic audit.** No generated-at timestamp, no absolute paths,
+  sorted reason counts. Same input and options produce byte-identical
+  clean output and audit, so a result can be diffed and reproduced.
+- **Streaming.** Rows are processed and written one at a time; memory
+  grows only with the set of distinct timestamps used for duplicate
+  detection. Stored findings are capped at 10,000 with a truncation
+  count, while reason counts stay complete at any file size.
+- **Standard library only, by choice.** Precision allows libraries, but
+  a judge's clean checkout should run with zero installs. The test
+  suite is `unittest` for the same reason.
+- **Cell-level versus row-level failure.** A bad timestamp quarantines
+  the row; a bad measurement nulls only that cell. Both are named in
+  the audit with row, physical line, column, and original text.
+
+## Known limitations, stated plainly
+
+- No Excel serial dates, no natural-language dates, no JSON or XML
+  input. Delimited text only.
+- Units are limited to velocity, temperature, pressure, current,
+  voltage, rpm, and percent. Anything else is `UNKNOWN_UNIT`, not a
+  silent pass-through.
+- A legitimately occurring U+FFFD replacement character in the source
+  quarantines its row, the same as undecodable bytes.
+- Named timezones use the system tz database through `zoneinfo`. On a
+  Windows machine without tz data, `--timezone America/New_York` fails
+  with a clear error; `--timezone UTC` always works.
+- Duplicate detection remembers every distinct timestamp, so memory is
+  proportional to distinct timestamps on very large files.
+- Flatline and out-of-order detection flag data; they do not judge it.
+  Deciding whether a stuck sensor invalidates a shift is a human call,
+  and the audit gives that human the evidence.
+
+## How AI tools were used
+
+Built during the 72-hour window with an AI coding assistant (Muse)
+working under the entrant's direction: the entrant chose the Precision
+lane and the never-guess design, reviewed the scope and guardrails, and
+the assistant wrote the code, tests, sample data, and this README in
+staged commits. No pre-existing project code was reused; the tool is
+generic ingest logic and contains no proprietary algorithms. Every
+behaviour claimed above is covered by the test suite, which is the
+point of the Precision lane.
