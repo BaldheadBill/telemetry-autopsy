@@ -181,6 +181,10 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
         if not isinstance(binary_stream, io.BufferedReader) else binary_stream
     sample = buffered.peek(65536)[:65536]
     audit.encoding = _sniff_encoding(sample, audit)
+    if not sample.strip():
+        audit.fatal = "EMPTY_INPUT: input contains no rows at all"
+        audit.record("EMPTY_INPUT", "file", audit.fatal)
+        return audit
     delimiter = options.delimiter
     if delimiter is None:
         sample_text = sample.decode(audit.encoding, errors="replace")
