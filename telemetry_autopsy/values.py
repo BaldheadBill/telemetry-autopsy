@@ -36,6 +36,27 @@ _UNITS = {
     "mv": ("voltage", "V", lambda v: v / 1000.0),
     "%": ("percent", "%", lambda v: v),
     "pct": ("percent", "%", lambda v: v),
+    "kw": ("power", "kW", lambda v: v),
+    "w": ("power", "kW", lambda v: v / 1000.0),
+    "nm": ("torque", "Nm", lambda v: v),
+    "hz": ("frequency", "Hz", lambda v: v),
+    "khz": ("frequency", "Hz", lambda v: v * 1000.0),
+    "m3/h": ("flow", "m3/h", lambda v: v),
+    "gpm": ("flow", "m3/h", lambda v: v * 0.227124707),
+    "l/min": ("flow", "m3/h", lambda v: v * 0.06),
+    "mm": ("length", "mm", lambda v: v),
+    "cm": ("length", "mm", lambda v: v * 10.0),
+    "m": ("length", "mm", lambda v: v * 1000.0),
+    "in": ("length", "mm", lambda v: v * 25.4),
+    "ft": ("length", "mm", lambda v: v * 304.8),
+    "kg": ("mass", "kg", lambda v: v),
+    "g": ("mass", "kg", lambda v: v / 1000.0),
+    "lb": ("mass", "kg", lambda v: v * 0.45359237),
+    "mbar": ("pressure", "kPa", lambda v: v * 0.1),
+    "mpa": ("pressure", "kPa", lambda v: v * 1000.0),
+    "inhg": ("pressure", "kPa", lambda v: v * 3.386389),
+    "ohm": ("resistance", "ohm", lambda v: v),
+    "kohm": ("resistance", "ohm", lambda v: v * 1000.0),
 }
 
 # Header suffixes such as vibration_mm_s or temp_degc.
@@ -43,14 +64,18 @@ _HEADER_SUFFIXES = {
     "_mm_s": "mm/s", "_in_s": "in/s", "_degc": "degc", "_degf": "degf",
     "_kpa": "kpa", "_psi": "psi", "_bar": "bar", "_rpm": "rpm",
     "_ma": "ma", "_mv": "mv", "_a": "a", "_v": "v", "_pct": "%",
+    "_kw": "kw", "_hz": "hz", "_m3_h": "m3/h", "_mm": "mm",
+    "_kg": "kg", "_nm": "nm", "_ohm": "ohm",
 }
 _CANONICAL_SUFFIX = {
     "mm/s": "_mm_s", "degC": "_degc", "kPa": "_kpa", "rpm": "_rpm",
-    "A": "_a", "V": "_v", "%": "_pct",
+    "A": "_a", "V": "_v", "%": "_pct", "kW": "_kw",
+    "Hz": "_hz", "m3/h": "_m3_h", "mm": "_mm", "kg": "_kg",
+    "Nm": "_nm", "ohm": "_ohm",
 }
 
 _NUMBER_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
-_UNIT_TAIL_RE = re.compile(r"^(.*?)\s*([A-Za-z°%][A-Za-z°/%]*)$")
+_UNIT_TAIL_RE = re.compile(r"^(.*?)\s*([A-Za-z°%][A-Za-z0-9°/%]*)$")
 _SPACE_GROUPS_RE = re.compile(r"^[+-]?\d{1,3}( \d{3})+(\.\d+)?$")
 
 
@@ -188,7 +213,8 @@ def parse_cell(raw: str, column_unit: str | None = None,
         return cell
 
     number_text, cell_unit = text, None
-    match = _UNIT_TAIL_RE.match(text)
+    # A bare number (including 1.2e3) has no unit tail to split off.
+    match = None if _NUMBER_RE.match(text) else _UNIT_TAIL_RE.match(text)
     if match and any(ch.isdigit() for ch in match.group(1)):
         number_text, cell_unit = match.group(1).strip(), match.group(2).lower()
 

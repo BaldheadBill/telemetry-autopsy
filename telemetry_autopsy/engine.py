@@ -8,17 +8,22 @@ code behind every transformation, flag, and quarantine.
 
 from __future__ import annotations
 
+import base64
 import codecs
 import csv
+import hashlib
 import io
+import json
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 
+from .formats import detect_format, json_array_records, jsonl_records, xml_records
 from .timestamps import Quarantine, format_utc, parse_timestamp
 from .values import canonical_column_name, canonical_unit, parse_cell, \
     split_header_unit
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 MAX_COLUMNS = 512
 MAX_FIELD_BYTES = 1_000_000
 MAX_STORED_FINDINGS = 10_000
@@ -39,6 +44,17 @@ class Options:
     delimiter: str | None = None     # one character, or None for auto
     sentinels: frozenset = frozenset()
     skip_rows: int = 0
+    profile_name: str | None = None
+    timestamp_column: str | None = None
+    column_map: dict = field(default_factory=dict)
+    column_units: dict = field(default_factory=dict)
+    ranges: dict = field(default_factory=dict)
+    max_rates: dict = field(default_factory=dict)
+    calibrations: dict = field(default_factory=dict)
+    sample_interval_seconds: float | None = None
+    excel_date_system: int | None = None
+    input_format: str | None = None   # delimited, jsonl, json, xml
+    state_path: str | None = None
 
 
 @dataclass
@@ -67,7 +83,17 @@ class Audit:
         if column is not None:
             finding["column"] = column
         if original is not None:
-            finding["original"] = original
+            text = str(original)
+            if any(0xD800 <= ord(ch) <= 0xDFFF or ord(ch) < 0x20
+                   for ch in text):
+                finding["original"] = text.encode(
+                    "utf-8", "surrogateescape").decode(
+                    "latin-1").encode("unicode_escape").decode("ascii")
+                finding["original_bytes_b64"] = base64.b64encode(
+                    text.encode("utf-8", "surrogateescape")
+                ).decode("ascii")
+            else:
+                finding["original"] = text
         self.findings.append(finding)
 
     def to_dict(self, options: Options) -> dict:
@@ -86,6 +112,11 @@ class Audit:
                 "timezone": options.timezone_name,
                 "sentinels": sorted(options.sentinels),
                 "skip_rows": options.skip_rows,
+                "profile": options.profile_name,
+                "sample_interval_seconds":
+                    options.sample_interval_seconds,
+                "excel_date_system": options.excel_date_system,
+                "input_format": options.input_format,
             },
             "columns": self.columns,
             "counts": counts,
@@ -163,11 +194,11 @@ def _sniff_delimiter(sample_text: str, audit: Audit) -> str | None:
 
 
 def _line_source(text_stream, audit: Audit):
-    """Yield lines, marking NUL bytes so their rows can be quarantined."""
+    """Yield lines, marking NUL bytes so their cells can be nulled."""
     for line in text_stream:
         if "\x00" in line:
             audit.counts["nul_lines"] += 1
-            line = line.replace("\x00", "\ufffd")
+            line = line.replace("\x00", "\udc80")
         yield line
 
 
@@ -185,8 +216,13 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
         audit.fatal = "EMPTY_INPUT: input contains no rows at all"
         audit.record("EMPTY_INPUT", "file", audit.fatal)
         return audit
+    input_format = detect_format(sample, input_name,
+                                 options.input_format)
+    options.input_format = input_format
     delimiter = options.delimiter
-    if delimiter is None:
+    if input_format != "delimited":
+        delimiter = None
+    elif delimiter is None:
         sample_text = sample.decode(audit.encoding, errors="replace")
         delimiter = _sniff_delimiter(sample_text, audit)
         if audit.fatal:
@@ -199,11 +235,23 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
             return audit
     audit.delimiter = delimiter
 
-    text_stream = io.TextIOWrapper(buffered, encoding=audit.encoding,
-                                   errors="replace", newline="")
-    csv.field_size_limit(MAX_FIELD_BYTES)
-    reader = csv.reader(_line_source(text_stream, audit),
-                        delimiter=delimiter)
+    if input_format == "jsonl":
+        text_stream = io.TextIOWrapper(
+            buffered, encoding=audit.encoding,
+            errors="surrogateescape", newline="")
+        records = jsonl_records(text_stream)
+    elif input_format == "json":
+        records = json_array_records(buffered, audit.encoding)
+    elif input_format == "xml":
+        records = xml_records(buffered)
+    else:
+        text_stream = io.TextIOWrapper(
+            buffered, encoding=audit.encoding,
+            errors="surrogateescape", newline="")
+        csv.field_size_limit(MAX_FIELD_BYTES)
+        reader = csv.reader(_line_source(text_stream, audit),
+                            delimiter=delimiter)
+        records = ((record, reader.line_num, None) for record in reader)
 
     header = None
     columns = []          # (canonical name, source header, unit or None)
@@ -211,15 +259,36 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
     seen_timestamps = set()
     last_timestamp = None
     flatline = {}         # column -> (last value, run length)
+    rate_state = {}       # column -> (last value, instant)
     row_number = 0
 
+    state_db = None
+    if options.state_path:
+        state_db = sqlite3.connect(options.state_path)
+        state_db.execute(
+            "CREATE TABLE IF NOT EXISTS processed_rows "
+            "(row_hash TEXT PRIMARY KEY, input_name TEXT)")
+        state_db.commit()
     try:
-        for record in reader:
-            line_number = reader.line_num
-            if not record or all(not field.strip() for field in record):
+        for record, line_number, pre_quarantine in records:
+            if pre_quarantine == "HEADER":
+                record = list(record)
+                # fall through to header handling below
+            elif pre_quarantine is not None:
+                code, detail, original = pre_quarantine
+                row_number += 1
+                audit.counts["data_rows"] += 1
+                audit.counts["quarantined"] += 1
+                audit.record(code, "quarantine", detail,
+                             row=row_number, line=line_number,
+                             original=original)
+                continue
+            if not record or all(not str(field).strip()
+                                 for field in record):
                 audit.counts["blank_lines"] += 1
                 continue
-            if record[0].lstrip().startswith("#"):
+            if input_format == "delimited" \
+                    and record[0].lstrip().startswith("#"):
                 audit.counts["comment_lines"] += 1
                 continue
             if header is None:
@@ -237,8 +306,24 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                 for index, raw_name in enumerate(header):
                     base, unit = split_header_unit(raw_name.strip())
                     normalized = canonical_column_name(base, None)
-                    if normalized in TIMESTAMP_HEADERS \
-                            and timestamp_index is None:
+                    mapped = options.column_map.get(raw_name.strip()) \
+                        or options.column_map.get(normalized)
+                    if mapped:
+                        base, mapped_unit = split_header_unit(mapped)
+                        unit = mapped_unit or unit
+                        normalized = canonical_column_name(base, None)
+                    declared = options.column_units.get(raw_name.strip()) \
+                        or options.column_units.get(normalized) \
+                        or options.column_units.get(
+                            canonical_column_name(base, unit))
+                    if declared:
+                        unit = declared.lower()
+                    is_timestamp = normalized in TIMESTAMP_HEADERS or (
+                        options.timestamp_column is not None and (
+                            raw_name.strip() == options.timestamp_column
+                            or normalized == canonical_column_name(
+                                options.timestamp_column, None)))
+                    if is_timestamp and timestamp_index is None:
                         timestamp_index = index
                         columns.append(("timestamp", raw_name, None))
                         continue
@@ -273,12 +358,17 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
             row_number += 1
             audit.counts["data_rows"] += 1
 
-            if any("\ufffd" in field for field in record):
+            if any("\udc80" in field or "\ufffd" in field
+                   for field in [record[timestamp_index]]
+                   if timestamp_index < len(record)):
                 audit.counts["quarantined"] += 1
                 audit.record("INVALID_ENCODING_OR_NUL", "quarantine",
-                             "row contains NUL bytes or bytes that do not "
-                             "decode in the detected encoding",
-                             row=row_number, line=line_number)
+                             "timestamp cell contains NUL bytes or "
+                             "undecodable bytes; raw bytes preserved "
+                             "in the audit",
+                             row=row_number, line=line_number,
+                             column="timestamp",
+                             original=record[timestamp_index])
                 continue
             if len(record) > len(header):
                 audit.counts["quarantined"] += 1
@@ -303,7 +393,8 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
             try:
                 instant, ts_repairs = parse_timestamp(
                     raw_timestamp, locale=options.locale,
-                    tz=options.timezone)
+                    tz=options.timezone,
+                    excel_date_system=options.excel_date_system)
             except Quarantine as exc:
                 audit.counts["quarantined"] += 1
                 audit.record(exc.code, "quarantine", exc.detail,
@@ -326,6 +417,19 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                              row=row_number, line=line_number,
                              column="timestamp", original=raw_timestamp)
             seen_timestamps.add(stamp)
+            if last_timestamp is not None \
+                    and options.sample_interval_seconds:
+                gap = (instant - last_timestamp).total_seconds()
+                if gap > 1.5 * options.sample_interval_seconds:
+                    missing = round(gap / options.sample_interval_seconds) - 1
+                    audit.record(
+                        "SAMPLE_GAP", "flag",
+                        f"gap of {gap:g}s after the previous row at a "
+                        f"declared {options.sample_interval_seconds:g}s "
+                        f"interval; about {missing} sample(s) missing",
+                        row=row_number, line=line_number,
+                        column="timestamp", original=raw_timestamp)
+            previous_instant = last_timestamp
             if last_timestamp is not None and instant < last_timestamp:
                 audit.record("OUT_OF_ORDER_TIMESTAMP", "flag",
                              f"timestamp {stamp} is earlier than the "
@@ -339,10 +443,56 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
             for index, (name, _source, unit) in enumerate(columns):
                 if index == timestamp_index:
                     continue
-                cell = parse_cell(record[index], column_unit=unit,
-                                  locale=options.locale,
-                                  sentinels=options.sentinels)
+                if "\udc80" in record[index] \
+                        or "\ufffd" in record[index]:
+                    from .values import Cell
+                    cell = Cell(value=None, repaired=True, findings=[(
+                        "INVALID_ENCODING_OR_NUL", "repair",
+                        "cell contains NUL bytes or undecodable bytes; "
+                        "cell nulled, raw bytes preserved in the audit")])
+                    audit.counts["cells_nulled"] += 1
+                else:
+                    cell = parse_cell(record[index], column_unit=unit,
+                                      locale=options.locale,
+                                      sentinels=options.sentinels)
+                calibration = options.calibrations.get(name)
+                if calibration and isinstance(cell.value, (int, float)):
+                    scale = calibration.get("scale", 1)
+                    offset = calibration.get("offset", 0)
+                    cell.value = round(cell.value * scale + offset, 10)
+                    cell.repaired = True
+                    cell.findings.append((
+                        "CALIBRATION_APPLIED", "repair",
+                        f"profile calibration scale={scale} "
+                        f"offset={offset} applied to {name}"))
                 clean[name] = cell.value
+                if isinstance(cell.value, (int, float)):
+                    bounds = options.ranges.get(name)
+                    if bounds and not bounds[0] <= cell.value <= bounds[1]:
+                        audit.record(
+                            "OUT_OF_RANGE", "flag",
+                            f"{name}={cell.value} is outside the profile "
+                            f"range [{bounds[0]}, {bounds[1]}]; value kept",
+                            row=row_number, line=line_number, column=name,
+                            original=record[index])
+                    max_rate = options.max_rates.get(name)
+                    prev_value, prev_instant = rate_state.get(
+                        name, (None, None))
+                    if max_rate and prev_value is not None \
+                            and previous_instant is not None:
+                        elapsed = (instant - previous_instant) \
+                            .total_seconds()
+                        if elapsed > 0:
+                            rate = abs(cell.value - prev_value) / elapsed
+                            if rate > max_rate:
+                                audit.record(
+                                    "RATE_OF_CHANGE", "flag",
+                                    f"{name} changed at {rate:g}/s, above "
+                                    f"the profile limit {max_rate:g}/s; "
+                                    "value kept",
+                                    row=row_number, line=line_number,
+                                    column=name, original=record[index])
+                    rate_state[name] = (cell.value, instant)
                 if cell.repaired:
                     repaired = True
                 for code, severity, detail in cell.findings:
@@ -368,15 +518,40 @@ def process(binary_stream, input_name: str, options: Options, sink) -> Audit:
                 else:
                     flatline[name] = (None, 0)
 
+            if state_db is not None:
+                row_hash = hashlib.sha256(json.dumps(
+                    clean, sort_keys=True, ensure_ascii=False,
+                    default=str).encode("utf-8")).hexdigest()
+                cursor = state_db.execute(
+                    "INSERT OR IGNORE INTO processed_rows "
+                    "(row_hash, input_name) VALUES (?, ?)",
+                    (row_hash, input_name))
+                state_db.commit()
+                if cursor.rowcount == 0:
+                    audit.counts["quarantined"] += 1
+                    audit.record(
+                        "DUPLICATE_ALREADY_PROCESSED", "quarantine",
+                        "identical clean row was processed in an "
+                        "earlier run against this state file; skipped "
+                        "for idempotent reprocessing",
+                        row=row_number, line=line_number)
+                    continue
             audit.counts["repaired" if repaired else "accepted"] += 1
             sink(clean)
     except csv.Error as exc:
         audit.fatal = (f"CSV_STRUCTURE_ERROR: {exc}; a field may exceed "
                        f"the {MAX_FIELD_BYTES}-byte limit")
         audit.record("CSV_STRUCTURE_ERROR", "file", audit.fatal)
-    except (UnicodeError, OSError) as exc:
-        audit.fatal = f"READ_ERROR: {exc}"
-        audit.record("READ_ERROR", "file", audit.fatal)
+    except Exception as exc:  # XML parse errors and kin
+        if isinstance(exc, (UnicodeError, OSError)) or \
+                type(exc).__name__ == "ParseError":
+            audit.fatal = f"STRUCTURE_ERROR: {exc}"
+            audit.record("STRUCTURE_ERROR", "file", audit.fatal)
+        else:
+            raise
+    finally:
+        if state_db is not None:
+            state_db.close()
 
     if header is None and audit.fatal is None:
         if audit.counts["blank_lines"] or audit.counts["comment_lines"]:

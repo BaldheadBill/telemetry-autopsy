@@ -126,14 +126,15 @@ class DelimitersAndEncodings(unittest.TestCase):
         self.assertEqual(audit.encoding, "utf-16")
         self.assertEqual(rows[0]["vibration_mm_s"], 2.5)
 
-    def test_nul_byte_row_quarantined_others_kept(self):
+    def test_nul_byte_cell_nulled_row_kept(self):
         rows, audit = run(
             b"timestamp,vibration_mm_s\n"
             b"2026-12-19T04:00:00Z,2.5\n"
             b"2026-12-19T05:00:00Z,2.\x005\n"
             b"2026-12-19T06:00:00Z,2.7\n")
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(audit.counts["quarantined"], 1)
+        self.assertEqual(len(rows), 3)
+        self.assertIsNone(rows[1]["vibration_mm_s"])
+        self.assertEqual(audit.counts["quarantined"], 0)
         self.assertEqual(audit.reason_counts["INVALID_ENCODING_OR_NUL"], 1)
         assert_reconciles(self, audit)
 

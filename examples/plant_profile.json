@@ -1,0 +1,1 @@
+{"max_rates":{"vibration_mm_s":5},"name":"Line 3 compressor","ranges":{"temp_degc":[-40,200],"vibration_mm_s":[0,50]},"sample_interval_seconds":300,"sentinels":[9999],"timezone":"America/New_York"}

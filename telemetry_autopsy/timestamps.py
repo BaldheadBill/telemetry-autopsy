@@ -123,7 +123,30 @@ def _parse_epoch(raw: str):
     return dt, [f"EPOCH_{unit.upper()}_CONVERTED"]
 
 
-def parse_timestamp(raw: str, locale: str | None = None, tz=None):
+def _parse_excel_serial(text: str, system: int, tz):
+    serial = float(text)
+    if not 1 <= serial <= 2958465:
+        raise Quarantine('TIMESTAMP_OUT_OF_RANGE',
+                         f'{text!r} is outside the Excel serial range')
+    if system == 1900 and 60 <= serial < 61:
+        raise Quarantine('EXCEL_FAKE_LEAP_DAY',
+                         f'{text!r} is Excel serial 60, the fictional '
+                         'February 29, 1900; that day never occurred')
+    from datetime import datetime as _dt
+    if system == 1900:
+        base = _dt(1899, 12, 31)
+        days = serial - 1 if serial > 60 else serial
+    else:
+        base = _dt(1904, 1, 1)
+        days = serial
+    naive = base + timedelta(days=days)
+    _check_year(naive, text)
+    repairs = [f'EXCEL_SERIAL_{system}_CONVERTED']
+    return _attach_timezone(naive, tz, text, repairs), repairs
+
+
+def parse_timestamp(raw: str, locale: str | None = None, tz=None,
+                    excel_date_system: int | None = None):
     """Return ``(utc_datetime, repair_codes)`` or raise :class:`Quarantine`."""
     text = raw.strip()
     if not text:
@@ -222,6 +245,8 @@ def parse_timestamp(raw: str, locale: str | None = None, tz=None):
         return _attach_timezone(naive, tz, raw, repairs), repairs
 
     if _EPOCH_RE.match(text):
+        if excel_date_system in (1900, 1904):
+            return _parse_excel_serial(text, excel_date_system, tz)
         return _parse_epoch(text)
 
     raise Quarantine("UNRECOGNIZED_TIMESTAMP",

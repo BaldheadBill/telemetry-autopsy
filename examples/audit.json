@@ -1,6 +1,6 @@
 {
   "tool": "telemetry-autopsy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "input": "hostile_export.csv",
   "encoding": "utf-8",
   "delimiter": ";",
@@ -10,7 +10,11 @@
     "sentinels": [
       9999.0
     ],
-    "skip_rows": 0
+    "skip_rows": 0,
+    "profile": "Line 3 compressor",
+    "sample_interval_seconds": 300,
+    "excel_date_system": null,
+    "input_format": "delimited"
   },
   "columns": [
     {
@@ -75,6 +79,7 @@
     "MISSING_VALUE": 1,
     "OUT_OF_ORDER_TIMESTAMP": 1,
     "RAGGED_ROW_EXTRA_FIELDS": 1,
+    "SAMPLE_GAP": 2,
     "SENTINEL_VALUE": 1,
     "TIMEZONE_APPLIED": 1,
     "UNIT_CONVERTED": 21
@@ -207,6 +212,15 @@
       "original": "2026-11-01 01:30:00"
     },
     {
+      "code": "SAMPLE_GAP",
+      "severity": "flag",
+      "detail": "gap of 600s after the previous row at a declared 300s interval; about 1 sample(s) missing",
+      "row": 6,
+      "line": 9,
+      "column": "timestamp",
+      "original": "2026-12-19T04:20:00Z"
+    },
+    {
       "code": "UNIT_CONVERTED",
       "severity": "repair",
       "detail": "'0.13' converted from in/s to mm/s",
@@ -331,6 +345,15 @@
       "line": 12,
       "column": "pressure_kpa",
       "original": "14.7"
+    },
+    {
+      "code": "SAMPLE_GAP",
+      "severity": "flag",
+      "detail": "gap of 900s after the previous row at a declared 300s interval; about 2 sample(s) missing",
+      "row": 10,
+      "line": 13,
+      "column": "timestamp",
+      "original": "2026-12-19T04:30:00Z"
     },
     {
       "code": "UNIT_CONVERTED",

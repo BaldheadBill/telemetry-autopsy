@@ -1,0 +1,3 @@
+{"timestamp": "2026-12-19T04:00:00Z", "bearing": {"vibration_mm_s": 2.54, "temp_degc": 70}, "status": "RUNNING"}
+{"timestamp": "2026-12-19T04:05:00Z", "bearing": {"vibration_mm_s": "NA", "temp_degc": 71}, "status": "RUNNING"}
+{"timestamp": "2026-12-19T04:10:00Z", "bearing": {"vibration_mm_s": 2.6, "temp_degc": 900}, "status": "RUNNING", "surprise_field": true}

@@ -10,10 +10,13 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
 from .engine import DELIMITERS, Options, process
+from .profiles import ProfileError, load_profile
+from .report import write_html_report
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -53,7 +56,27 @@ def build_parser() -> argparse.ArgumentParser:
                                       "(default: standard output)")
     parser.add_argument("--audit", help="audit JSON path "
                                         "(default: audit.json)")
-    parser.add_argument("--format", choices=("jsonl", "csv"),
+    parser.add_argument("--profile",
+                        help="plant profile JSON or TOML file; command "
+                             "line flags override profile values")
+    parser.add_argument("--input-format",
+                        choices=("delimited", "jsonl", "json", "xml"),
+                        help="input format (default: detect from "
+                             "extension and content)")
+    parser.add_argument("--sample-interval", type=float, metavar="SECONDS",
+                        help="declared sample interval; larger gaps are "
+                             "flagged as SAMPLE_GAP")
+    parser.add_argument("--excel-date-system", type=int,
+                        choices=(1900, 1904),
+                        help="treat numeric timestamps as Excel serial "
+                             "dates in this date system")
+    parser.add_argument("--html-report",
+                        help="also write a self-contained HTML audit "
+                             "report to this path")
+    parser.add_argument("--state",
+                        help="SQLite state file for idempotent "
+                             "reprocessing across runs")
+    parser.add_argument("--format", choices=("jsonl", "csv", "sqlite"),
                         default="jsonl", help="clean output format")
     parser.add_argument("--locale", choices=("en-US", "en-GB", "de-DE"),
                         help="date order and number convention; without "
@@ -76,13 +99,41 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    profile = {}
+    if args.profile:
+        try:
+            profile = load_profile(args.profile)
+        except ProfileError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    timezone_name = args.timezone or profile.get("timezone")
+    delimiter_name = args.delimiter or profile.get("delimiter")
+    if delimiter_name is not None and delimiter_name not in DELIMITERS:
+        print(f"error: unknown delimiter {delimiter_name!r}",
+              file=sys.stderr)
+        return 2
+    sentinels = args.sentinel or profile.get("sentinels", [])
     options = Options(
-        locale=args.locale,
-        timezone=_load_timezone(args.timezone),
-        timezone_name=args.timezone,
-        delimiter=DELIMITERS[args.delimiter] if args.delimiter else None,
-        sentinels=frozenset(args.sentinel),
-        skip_rows=max(0, args.skip_rows),
+        locale=args.locale or profile.get("locale"),
+        timezone=_load_timezone(timezone_name),
+        timezone_name=timezone_name,
+        delimiter=DELIMITERS[delimiter_name] if delimiter_name else None,
+        sentinels=frozenset(float(v) for v in sentinels),
+        skip_rows=max(0, args.skip_rows or profile.get("skip_rows", 0)),
+        profile_name=profile.get("name") or (
+            args.profile.rsplit("/", 1)[-1] if args.profile else None),
+        timestamp_column=profile.get("timestamp_column"),
+        column_map=profile.get("column_map", {}),
+        column_units=profile.get("column_units", {}),
+        ranges={k: tuple(v) for k, v in profile.get("ranges", {}).items()},
+        max_rates=profile.get("max_rates", {}),
+        calibrations=profile.get("calibrations", {}),
+        sample_interval_seconds=args.sample_interval
+        or profile.get("sample_interval_seconds"),
+        excel_date_system=args.excel_date_system
+        or profile.get("excel_date_system"),
+        input_format=args.input_format or profile.get("input_format"),
+        state_path=args.state,
     )
 
     input_path = Path(args.input)
@@ -92,13 +143,34 @@ def main(argv=None) -> int:
         print(f"error: cannot read {args.input}: {exc}", file=sys.stderr)
         return 2
 
+    if args.format == "sqlite" and not args.out:
+        print("error: --format sqlite requires --out PATH.db",
+              file=sys.stderr)
+        return 2
     out_stream = open(args.out, "w", encoding="utf-8", newline="") \
-        if args.out else sys.stdout
+        if args.out and args.format != "sqlite" else sys.stdout
     csv_writer = None
     csv_header_written = False
+    sqlite_db = sqlite3.connect(args.out) \
+        if args.format == "sqlite" else None
+    sqlite_columns = None
 
     def sink(row: dict) -> None:
-        nonlocal csv_writer, csv_header_written
+        nonlocal csv_writer, csv_header_written, sqlite_columns
+        if args.format == "sqlite":
+            if sqlite_columns is None:
+                sqlite_columns = list(row.keys())
+                columns_sql = ", ".join(
+                    f'"{name}" TEXT' if name == "timestamp"
+                    else f'"{name}"' for name in sqlite_columns)
+                sqlite_db.execute(
+                    f"CREATE TABLE IF NOT EXISTS telemetry "
+                    f"({columns_sql})")
+            placeholders = ", ".join("?" for _ in sqlite_columns)
+            sqlite_db.execute(
+                f"INSERT INTO telemetry VALUES ({placeholders})",
+                [row.get(name) for name in sqlite_columns])
+            return
         if args.format == "jsonl":
             out_stream.write(json.dumps(row, ensure_ascii=False) + "\n")
         else:
@@ -115,13 +187,19 @@ def main(argv=None) -> int:
 
     with binary:
         audit = process(binary, input_path.name, options, sink)
-    if args.out:
+    if sqlite_db is not None:
+        sqlite_db.commit()
+        sqlite_db.close()
+    elif args.out:
         out_stream.close()
 
     audit_path = args.audit or "audit.json"
+    audit_dict = audit.to_dict(options)
     Path(audit_path).write_text(
-        json.dumps(audit.to_dict(options), indent=2, ensure_ascii=False)
-        + "\n", encoding="utf-8")
+        json.dumps(audit_dict, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    if args.html_report:
+        write_html_report(audit_dict, args.html_report)
 
     counts = audit.counts
     summary_target = sys.stderr if not args.out else sys.stdout
