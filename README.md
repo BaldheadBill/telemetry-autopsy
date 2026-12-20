@@ -27,9 +27,25 @@ Python 3.9 or newer, standard library only, nothing to install.
 
 ```bash
 python3 -m telemetry_autopsy examples/hostile_export.csv \
-    --timezone America/New_York --sentinel 9999 \
-    --out clean.jsonl --audit audit.json
+    --profile examples/plant_profile.json \
+    --out clean.jsonl --audit audit.json --html-report report.html
 ```
+
+A plant profile (JSON or TOML, see `examples/plant_profile.json`) carries
+the explicit per-site decisions: timezone, locale, delimiter, sentinels,
+timestamp column, column mapping and declared units, physical ranges,
+rate-of-change limits, sensor calibration, expected sample interval, and
+Excel date system. Unknown profile keys are an error, not silently
+ignored. Command-line flags override profile values.
+
+Input formats: delimited text, JSON Lines, JSON array, and XML, detected
+from extension and content or forced with `--input-format`. Nested JSON
+objects flatten by dotted key; a record carrying fields the first record
+did not declare quarantines as schema drift (`EXTRA_FIELDS`) instead of
+dropping data silently. Output formats: JSON Lines, CSV, and SQLite
+(`--format sqlite --out clean.db`). With `--state state.db`, reprocessing
+the same export is idempotent: identical clean rows quarantine as
+`DUPLICATE_ALREADY_PROCESSED` instead of duplicating downstream.
 
 Output on the bundled hostile export (semicolon-delimited, decimal commas,
 epoch milliseconds, a DST fold, an ambiguous date, a sentinel, a formula
@@ -63,7 +79,7 @@ One command, no test framework to install:
 python3 -m unittest discover -s tests
 ```
 
-84 tests cover the edge cases named below, plus 2 invariants that matter
+102 tests cover the edge cases named below, plus 2 invariants that matter
 more than any single case: mutated-garbage and random-byte inputs never
 crash and always reconcile, and the clean CSV output re-ingests to a
 byte-identical file.
@@ -90,6 +106,10 @@ without a trustworthy time is not telemetry):
 - Epoch values by digit count only: 10 digits seconds, 13 milliseconds,
   16 microseconds, 19 nanoseconds. Any other width quarantines as
   `AMBIGUOUS_EPOCH`
+- Excel serial dates only when a profile or `--excel-date-system`
+  declares the 1900 or 1904 system; serial 60 in the 1900 system
+  quarantines as `EXCEL_FAKE_LEAP_DAY`, because February 29, 1900
+  never occurred
 
 Measurement cells (a bad cell is nulled and named; 1 bad sensor does not
 kill the other sensors in the row):
@@ -102,9 +122,12 @@ kill the other sensors in the row):
   kin) become null with a `MISSING_VALUE` flag
 - Numeric sentinels such as 9999 are nulled only when declared with
   `--sentinel 9999`. Undeclared, 9999 might be a real RPM, so it is kept
-- Units in the header (`vibration (in/s)`, `temp_degc`) or in the cell
-  (`14.7 psi`), converted to canonical metric: mm/s, degC, kPa, A, V,
-  rpm, percent. A cell whose unit dimension contradicts its column
+- Units in the header (`vibration (in/s)`, `temp_degc`), in the cell
+  (`14.7 psi`), or declared in the profile, converted to canonical
+  metric across velocity, temperature, pressure, power, torque,
+  frequency, flow, length, mass, current, voltage, resistance, rpm,
+  and percent. Profile calibration scale and offset apply after
+  conversion, named as `CALIBRATION_APPLIED`. A cell whose unit dimension contradicts its column
   (`2.5 mm/s` in a pressure column) is nulled as `DIMENSION_MISMATCH`;
   an unknown unit is nulled as `UNKNOWN_UNIT`
 - Underscore numbers, hex, malformed grouping, and overflow to infinity
@@ -118,8 +141,10 @@ File and row structure:
   (`AMBIGUOUS_DELIMITER`) unless `--delimiter` chooses
 - UTF-8, UTF-8 BOM, UTF-16 and UTF-32 BOM (the Excel export), and a
   Latin-1 fallback that maps every byte and loses nothing
-- NUL bytes or undecodable bytes quarantine their row
-  (`INVALID_ENCODING_OR_NUL`); the rest of the file still processes
+- NUL bytes or undecodable bytes null only their cell
+  (`INVALID_ENCODING_OR_NUL`), with the raw bytes preserved
+  base64-encoded in the audit for exact replay; a damaged timestamp
+  cell still quarantines its row
 - Quoted fields with embedded delimiters and newlines, duplicate
   headers renamed with a finding, blank and `#` comment lines counted
   separately from data rows, `--skip-rows` for export preambles
@@ -128,6 +153,9 @@ File and row structure:
 - Duplicate timestamps, out-of-order timestamps, and 5-row flatlines
   (possible stuck sensor) are flagged and kept. Nothing is dropped,
   sorted, or smoothed silently
+- With a declared sample interval, gaps flag as `SAMPLE_GAP` with an
+  estimated missing count. Profile ranges and rate-of-change limits
+  flag `OUT_OF_RANGE` and `RATE_OF_CHANGE` readings and keep them
 
 ## Exit codes
 
@@ -158,18 +186,23 @@ File and row structure:
 
 ## Known limitations, stated plainly
 
-- No Excel serial dates, no natural-language dates, no JSON or XML
-  input. Delimited text only.
-- Units are limited to velocity, temperature, pressure, current,
-  voltage, rpm, and percent. Anything else is `UNKNOWN_UNIT`, not a
-  silent pass-through.
-- A legitimately occurring U+FFFD replacement character in the source
-  quarantines its row, the same as undecodable bytes.
+- No natural-language dates, and no YAML profiles yet (JSON and TOML
+  only). JSON array input loads the whole document; JSON Lines, XML,
+  and delimited input stream.
+- The first structured record declares the schema. Later records with
+  extra fields quarantine; fields missing from the first record cannot
+  appear later without a profile change.
+- A legitimately occurring U+FFFD replacement character nulls its
+  cell, the same as undecodable bytes, with raw bytes preserved.
+- No Parquet or MQTT/Sparkplug B output yet, and the HTML report is
+  read-only: quarantine adjudication decisions still go back into the
+  profile by hand. Both are Phase B in ROADMAP.md.
 - Named timezones use the system tz database through `zoneinfo`. On a
   Windows machine without tz data, `--timezone America/New_York` fails
   with a clear error; `--timezone UTC` always works.
-- Duplicate detection remembers every distinct timestamp, so memory is
-  proportional to distinct timestamps on very large files.
+- In-memory duplicate detection remembers every distinct timestamp;
+  `--state` moves processed-row hashes to SQLite, but timestamp
+  duplicate detection within one run is still in memory.
 - Flatline and out-of-order detection flag data; they do not judge it.
   Deciding whether a stuck sensor invalidates a shift is a human call,
   and the audit gives that human the evidence.

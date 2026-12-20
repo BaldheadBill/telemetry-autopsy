@@ -5,7 +5,7 @@ provenance ledger that reconciles. Real plants need more than that. This
 roadmap defeats each stated limitation in the README, in the order that
 adds usefulness fastest without breaking the never-guess rule.
 
-## Phase A: widen the front door (days)
+## Phase A: widen the front door (built, v0.2.0)
 
 1. **Plant profiles.** A small config file per site or line declaring
    timezone, locale, delimiter, sentinel values, column mapping, declared
@@ -35,7 +35,7 @@ adds usefulness fastest without breaking the never-guess rule.
    bearing at 900 degC, vibration jumping 100x in one sample) without
    deleting them.
 
-## Phase B: make it operational (weeks)
+## Phase B: make it operational (partly built: HTML report, SQLite output and state; adjudication UI, Parquet, and MQTT still ahead)
 
 6. **Quarantine adjudication.** An HTML report where a human reviews
    quarantined rows and records a decision. The decision becomes a
